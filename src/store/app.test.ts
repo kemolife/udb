@@ -85,6 +85,35 @@ describe('workspaces', () => {
     expect(useApp.getState().openOrder).toEqual(['a']);
   });
 
+  it('disconnectAll closes every connection and returns to the start screen', async () => {
+    await useApp.getState().connect('a');
+    await useApp.getState().connect('b');
+    useApp.getState().showLauncher(true);
+    vi.mocked(api.disconnect).mockClear();
+    expect(await useApp.getState().disconnectAll()).toBe(true);
+    const s = useApp.getState();
+    expect(s.openOrder).toEqual([]);
+    expect(s.workspaces).toEqual({});
+    expect(s.activeConnectionId).toBeNull();
+    expect(s.launcherOpen).toBe(false);
+    expect(api.disconnect).toHaveBeenCalledWith('a');
+    expect(api.disconnect).toHaveBeenCalledWith('b');
+  });
+
+  it('disconnectAll asks once about unsaved edits and keeps everything open on cancel', async () => {
+    await useApp.getState().connect('a');
+    await useApp.getState().connect('b');
+    useApp.getState().openTable('a', 'orders');
+    useApp.getState().setDirty('a', useApp.getState().workspaces.a.tabs[0].id, 1);
+    vi.mocked(api.disconnect).mockClear();
+    vi.mocked(confirmDialog).mockClear();
+    confirmAnswer.value = false;
+    expect(await useApp.getState().disconnectAll()).toBe(false);
+    expect(confirmDialog).toHaveBeenCalledTimes(1);
+    expect(useApp.getState().openOrder).toEqual(['a', 'b']);
+    expect(api.disconnect).not.toHaveBeenCalled();
+  });
+
   it('a double-click connects once and switching closes the palette', async () => {
     const first = useApp.getState().connect('a');
     const second = useApp.getState().connect('a');

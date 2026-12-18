@@ -62,8 +62,9 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building uDB")
         .run(|app, event| match event {
-            // uDB has one window: closing it quits, so nothing keeps running unseen in the background
-            // (an open prod connection, the `rowline` command socket).
+            // uDB has one window. With databases open, the page turns a close into "disconnect all, show
+            // the start screen"; from the start screen it closes, and the app quits, so nothing keeps
+            // running unseen in the background (an open prod connection, the `rowline` command socket).
             tauri::RunEvent::WindowEvent { event: tauri::WindowEvent::Destroyed, .. } if app.webview_windows().is_empty() => app.exit(0),
             // Quitting must not leave Claude Code processes behind.
             tauri::RunEvent::Exit => {

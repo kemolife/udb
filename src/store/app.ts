@@ -119,6 +119,8 @@ export interface AppState {
   switchTo: (id: string) => void;
   showLauncher: (open: boolean) => void;
   disconnect: (id: string) => Promise<void>;
+  /** Closes every open connection, asking once if any has unsaved changes; false when the user kept them open. */
+  disconnectAll: () => Promise<boolean>;
   /** Disconnects first when open; false when the user kept it open (unsaved changes). Throws on backend errors. */
   deleteConnection: (id: string) => Promise<boolean>;
   selectDatabase: (cid: string, db: string) => Promise<void>;
@@ -414,6 +416,20 @@ export const useApp = create<AppState>((set, get) => {
       let activeConnectionId = get().activeConnectionId;
       if (activeConnectionId === id) activeConnectionId = openOrder[Math.min(idx, openOrder.length - 1)] ?? null;
       set({ workspaces, openOrder, activeConnectionId, launcherOpen: get().launcherOpen && openOrder.length > 0 });
+    },
+
+    disconnectAll: async () => {
+      const { openOrder, workspaces } = get();
+      const dirty = openOrder.filter((id) => Object.values(workspaces[id]?.dirtyTabs ?? {}).some((n) => n > 0));
+      if (dirty.length) {
+        const names = dirty.map((id) => `"${workspaces[id].session.config.name}"`).join(', ');
+        const what = dirty.length === 1 ? `${names} has unsaved changes` : `${names} have unsaved changes`;
+        if (!(await confirmDialog(`${what}. Disconnect anyway?`))) return false;
+      }
+      // read again: the list can change while the question is open
+      await Promise.all(get().openOrder.map((id) => api.disconnect(id).catch(() => undefined)));
+      set({ workspaces: {}, openOrder: [], activeConnectionId: null, launcherOpen: false });
+      return true;
     },
 
     deleteConnection: async (id) => {
