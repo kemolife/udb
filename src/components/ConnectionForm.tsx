@@ -1,7 +1,7 @@
 import { CheckCircle2, FolderOpen, Loader2, X, XCircle } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { api, pickFolder, pickSqliteFile } from '../lib/api';
-import { effectiveProjects, projectColor } from '../lib/projects';
+import { allProjectNames, effectiveProjects, projectColor } from '../lib/projects';
 import { effectiveClaudeAccess, type ClaudeAccess, type ConnectionInput, type Engine, type Environment, type TlsMode } from '../lib/types';
 import { ENV_LABEL, cx, envColor } from '../lib/ui';
 import { useApp } from '../store/app';
@@ -21,8 +21,8 @@ const CLAUDE_ACCESS: { value: ClaudeAccess; label: string; hint: string }[] = [
 ];
 
 export default function ConnectionForm() {
-  // existing projects, for the suggestions (joined to a string so the selector result stays stable)
-  const projects = useApp((st) => [...new Set(st.connections.map((c) => c.group?.trim()).filter((g): g is string => !!g))].sort().join('\n'))
+  // existing projects, empty and guessed ones too, for the suggestions (joined to a string so the selector result stays stable)
+  const projects = useApp((st) => allProjectNames(st.savedProjects, st.connections).join('\n'))
     .split('\n')
     .filter(Boolean);
   const editing = useApp((s) => s.editing)!;

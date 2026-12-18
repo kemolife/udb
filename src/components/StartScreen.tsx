@@ -1,12 +1,13 @@
 import { installCli } from '../lib/cliInstall';
-import { ArrowLeft, ChevronRight, Database, FolderInput, Loader2, MoreHorizontal, Pencil, Plus, Search, ShieldAlert, Trash2, Terminal } from 'lucide-react';
+import { ArrowLeft, ChevronRight, Database, FolderInput, FolderPlus, Loader2, MoreHorizontal, Pencil, Plus, Search, ShieldAlert, Trash2, Terminal } from 'lucide-react';
 import { tlsWarning } from '../lib/tls';
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import AppearanceSwitches from './Appearance';
 import { useDismiss } from '../lib/useDismiss';
+import { pointAnchor, useMenuPlacement, type Anchor } from '../lib/menuPlacement';
 import { confirmDialog } from '../lib/api';
-import { ENV_ORDER, groupByProject, projectBadge, projectColor, relativeTime, type ProjectInfo } from '../lib/projects';
+import { ENV_ORDER, groupByProject, projectBadge, projectColor, relativeTime, withEmptyProjects, type ProjectInfo } from '../lib/projects';
 import type { ConnectionConfig } from '../lib/types';
 import { ENV_LABEL, MOD, cx, envColor } from '../lib/ui';
 import { useApp, useProjects } from '../store/app';
@@ -73,8 +74,14 @@ export default function StartScreen({ embedded = false }: { embedded?: boolean }
     const q = query.trim().toLowerCase();
     return connections.filter((c) => !q || `${c.name} ${projects.get(c.id)?.name ?? ''} ${connectionSubtitle(c)}`.toLowerCase().includes(q));
   }, [connections, query, projects]);
-  // grouped by project: the one set on the connection, or a guess from names and databases
-  const groups = useMemo(() => groupByProject(filtered.map((c) => ({ c, group: projects.get(c.id)?.name ?? null }))), [filtered, projects]);
+  const savedProjects = useApp((s) => s.savedProjects);
+  // grouped by project: the one set on the connection, or a guess from names and databases; saved projects show even when empty
+  const groups = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    const byProject = groupByProject(filtered.map((c) => ({ c, group: projects.get(c.id)?.name ?? null })));
+    // while searching, an empty project shows only when its name matches
+    return withEmptyProjects(byProject, savedProjects.filter((n) => !q || n.toLowerCase().includes(q)));
+  }, [filtered, projects, savedProjects, query]);
   const lastUsed = useApp((s) => s.lastUsed);
   // the most recently opened connection gets the dark Connect button
   const recentId = useMemo(
@@ -104,8 +111,10 @@ export default function StartScreen({ embedded = false }: { embedded?: boolean }
     });
   const [newProject, setNewProject] = useState(false);
 
-  const newConnection = () =>
+  /** `group`: the project the new connection goes in */
+  const newConnection = (group?: string) =>
     setEditing({
+      ...(group ? { group } : {}),
       id: '',
       name: '',
       engine: 'mysql',
@@ -147,12 +156,10 @@ export default function StartScreen({ embedded = false }: { embedded?: boolean }
               <p className="mt-1 text-[13.5px] text-ink-2">Open a connection to start browsing and querying.</p>
             </div>
             <div className="flex gap-2">
-              {connections.length > 0 && (
-                <button className="btn h-9 px-3.5" onClick={() => setNewProject(true)} data-testid="new-project">
-                  New project
-                </button>
-              )}
-              <button className="btn btn-primary h-9 px-4" onClick={newConnection}>
+              <button className="btn h-9 px-3.5" onClick={() => setNewProject(true)} data-testid="new-project">
+                <FolderPlus size={15} /> New project
+              </button>
+              <button className="btn btn-primary h-9 px-4" onClick={() => newConnection()}>
                 <Plus size={15} /> New connection
               </button>
             </div>
@@ -181,14 +188,14 @@ export default function StartScreen({ embedded = false }: { embedded?: boolean }
             </div>
           )}
 
-          {connections.length === 0 ? (
+          {connections.length === 0 && savedProjects.length === 0 ? (
             <div className="rounded-2xl border border-dashed border-line-strong px-8 py-16 text-center">
               <div className="mx-auto mb-3 flex h-11 w-11 items-center justify-center rounded-xl bg-surface-2 text-ink-2">
                 <Database size={20} />
               </div>
               <div className="text-[15px] font-medium">No connections yet</div>
               <p className="mx-auto mt-1 max-w-sm text-ink-2">Add a MySQL server or open a SQLite file. Passwords stay on this Mac, in a file only your user can read.</p>
-              <button className="btn btn-primary mt-5 h-9 px-4" onClick={newConnection}>
+              <button className="btn btn-primary mt-5 h-9 px-4" onClick={() => newConnection()}>
                 <Plus size={15} /> New connection
               </button>
             </div>
@@ -198,7 +205,7 @@ export default function StartScreen({ embedded = false }: { embedded?: boolean }
                 <ProjectCard
                   key={g.group ?? ''}
                   name={g.group}
-                  auto={!!g.group && g.items.every(({ c }) => !c.group?.trim())}
+                  auto={!!g.group && g.items.length > 0 && g.items.every(({ c }) => !c.group?.trim())}
                   items={g.items.map(({ c }) => c)}
                   open={!!query.trim() || !closed[g.group ?? '']}
                   onToggle={() => toggleGroup(g.group ?? '')}
@@ -208,10 +215,11 @@ export default function StartScreen({ embedded = false }: { embedded?: boolean }
                   onEdit={(c) => setEditing({ ...c })}
                   onDelete={remove}
                   onDropConnection={(id) => useApp.getState().setProject([id], g.group)}
+                  onAddConnection={g.group ? () => newConnection(g.group!) : undefined}
                   showUngroupedHint={!g.group && groups.length > 1}
                 />
               ))}
-              {filtered.length === 0 && <div className="rounded-xl border border-dashed border-line-strong p-10 text-center text-ink-3">No connection matches “{query}”.</div>}
+              {groups.length === 0 && <div className="rounded-xl border border-dashed border-line-strong p-10 text-center text-ink-3">No connection matches “{query}”.</div>}
             </div>
           )}
         </div>
@@ -240,6 +248,7 @@ function ProjectCard({
   onEdit,
   onDelete,
   onDropConnection,
+  onAddConnection,
   showUngroupedHint,
 }: {
   /** null: connections without a project */
@@ -254,19 +263,20 @@ function ProjectCard({
   onEdit: (c: ConnectionConfig) => void;
   onDelete: (c: ConnectionConfig) => void;
   onDropConnection: (id: string) => void;
+  /** new connection in this project */
+  onAddConnection?: () => void;
   showUngroupedHint: boolean;
 }) {
   const lastUsed = useApp((s) => s.lastUsed);
-  const [menu, setMenu] = useState<string | null>(null);
-  // connection menu position (fixed, in a portal: inside the card it was hidden behind the next project)
-  const [menuAt, setMenuAt] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
-  const openConnMenu = (id: string, x: number, y: number) => {
-    setMenuAt({ x: Math.min(x, window.innerWidth - 168), y: y + 96 > window.innerHeight ? y - 96 : y });
-    setMenu(id);
-  };
+  // the open menu: a connection's (its id) or the project's ('__project'). Both are drawn in the portal,
+  // so the card (overflow hidden) cannot cut them off; they open above their button when there is no room below.
+  const [menu, setMenu] = useState<{ id: string; anchor: Anchor; align: 'left' | 'right' } | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const closeMenu = useCallback(() => setMenu(null), []);
   useDismiss(menuRef, closeMenu, !!menu);
+  const menuStyle = useMenuPlacement(menuRef, menu?.anchor ?? null, menu?.align ?? 'right', closeMenu);
+  /** opens a menu under a ⋯ button, right edges lined up */
+  const openMenuAt = (id: string, button: Element) => setMenu({ id, anchor: button.getBoundingClientRect(), align: 'right' });
   const [over, setOver] = useState(false);
   const sorted = [...items].sort((a, b) => (ENV_ORDER[a.environment] ?? 9) - (ENV_ORDER[b.environment] ?? 9) || a.name.localeCompare(b.name));
   const counts = new Map<string, number>();
@@ -283,10 +293,8 @@ function ProjectCard({
     const next = renaming?.trim();
     setRenaming(null);
     if (!save || !next || next === name) return;
-    await useApp.getState().setProject(
-      items.map((c) => c.id),
-      next,
-    );
+    // moves the connections too; onto a taken name it asks to merge
+    await useApp.getState().renameProject(name!, next);
   };
 
   return (
@@ -360,18 +368,21 @@ function ProjectCard({
               className="icon-btn h-7 w-7"
               onClick={(e) => {
                 e.stopPropagation();
-                setMenu('__project');
+                openMenuAt('__project', e.currentTarget);
               }}
               title="Project settings"
               aria-label="Project settings"
             >
               <MoreHorizontal size={15} />
             </button>
-            {menu === '__project' && (
+            {menu?.id === '__project' &&
+              createPortal(
               <div
                 ref={menuRef}
-                className="fade-in absolute right-0 top-8 z-20 w-52 rounded-lg border border-line-strong bg-surface-2 p-1 text-[12.5px] shadow-[var(--shadow)]"
+                className="fade-in fixed z-50 w-52 rounded-lg border border-line-strong bg-surface-2 p-1 text-[12.5px] shadow-[var(--shadow)]"
+                style={menuStyle}
                 onClick={(e) => e.stopPropagation()}
+                data-testid="project-menu"
               >
                 {auto && (
                   <button
@@ -387,10 +398,24 @@ function ProjectCard({
                     Keep as project
                   </button>
                 )}
+                {onAddConnection && (
+                  <button className={MENU_ITEM} onClick={() => (setMenu(null), onAddConnection())} data-testid="project-add-connection">
+                    <Plus size={13} /> New connection here
+                  </button>
+                )}
                 <button className={MENU_ITEM} onClick={rename}>
                   <Pencil size={13} /> Rename…
                 </button>
-                {!auto && (
+                {!items.length && (
+                  <button
+                    className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-danger hover:bg-danger-soft"
+                    onClick={() => (setMenu(null), useApp.getState().deleteProject(name))}
+                    data-testid="project-delete"
+                  >
+                    <Trash2 size={13} /> Delete project
+                  </button>
+                )}
+                {!auto && items.length > 0 && (
                   <button
                     className={MENU_ITEM}
                     onClick={() => (
@@ -404,7 +429,8 @@ function ProjectCard({
                     Ungroup connections
                   </button>
                 )}
-              </div>
+              </div>,
+              document.getElementById('portal') ?? document.body,
             )}
           </div>
         )}
@@ -434,7 +460,7 @@ function ProjectCard({
                 onDoubleClick={() => onConnect(c.id)}
                 onContextMenu={(e) => {
                   e.preventDefault();
-                  openConnMenu(c.id, e.clientX, e.clientY);
+                  setMenu({ id: c.id, anchor: pointAnchor(e.clientX, e.clientY), align: 'left' });
                 }}
                 onKeyDown={(e) => e.key === 'Enter' && onConnect(c.id)}
               >
@@ -470,8 +496,7 @@ function ProjectCard({
                       className="icon-btn opacity-0 group-hover:opacity-100"
                       onClick={(e) => {
                         e.stopPropagation();
-                        const r = e.currentTarget.getBoundingClientRect();
-                        openConnMenu(c.id, r.right - 160, r.bottom + 4);
+                        openMenuAt(c.id, e.currentTarget);
                       }}
                       aria-label="More"
                     >
@@ -482,9 +507,9 @@ function ProjectCard({
                     </button>
                   </div>
                 )}
-                {menu === c.id &&
+                {menu?.id === c.id &&
                   createPortal(
-                  <div ref={menuRef} className="fade-in fixed z-50 w-40 rounded-lg border border-line-strong bg-surface-2 p-1 text-[12.5px] shadow-[var(--shadow)]" style={{ left: menuAt.x, top: menuAt.y }} data-testid="connection-menu">
+                  <div ref={menuRef} className="fade-in fixed z-50 w-40 rounded-lg border border-line-strong bg-surface-2 p-1 text-[12.5px] shadow-[var(--shadow)]" style={menuStyle} data-testid="connection-menu">
                     <button className={MENU_ITEM} onClick={() => (setMenu(null), onEdit(c))}>
                       <Pencil size={14} /> Edit
                     </button>
@@ -497,6 +522,16 @@ function ProjectCard({
               </div>
             );
           })}
+          {!items.length && (
+            <div className="flex items-center gap-3 py-4 pl-11 pr-4 text-[12.5px] text-ink-3" data-testid="empty-project">
+              <span className="flex-1">No connections yet. Add one, or drag a connection here.</span>
+              {onAddConnection && (
+                <button className="btn h-8 px-3" onClick={onAddConnection} data-testid="empty-project-add">
+                  <Plus size={14} /> New connection
+                </button>
+              )}
+            </div>
+          )}
           {showUngroupedHint && <div className="border-t border-line py-2.5 pl-11 pr-4 text-[12.5px] text-ink-3">Drag a connection onto a project to group it.</div>}
         </div>
       )}
@@ -509,20 +544,36 @@ const MENU_ITEM = 'flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-
 /** New project: a name and the connections to put in it */
 function NewProjectDialog({ connections, projects, onClose }: { connections: ConnectionConfig[]; projects: Map<string, ProjectInfo>; onClose: () => void }) {
   const [name, setName] = useState('');
-  // connections without a project are picked by default
-  const [picked, setPicked] = useState<Set<string>>(() => new Set(connections.filter((c) => !projects.has(c.id)).map((c) => c.id)));
+  // none picked: an empty project, to add connections to later
+  const [picked, setPicked] = useState<Set<string>>(() => new Set());
+  const [error, setError] = useState<string | null>(null);
   const save = async () => {
-    if (!name.trim() || !picked.size) return;
-    await useApp.getState().setProject([...picked], name.trim());
-    onClose();
+    const n = name.trim();
+    if (!n) return;
+    // a taken name: with connections ticked it asks to move them there, without it says so here
+    const result = await useApp.getState().createProject(n, [...picked]);
+    if (result === 'taken') setError(`There is already a project called "${n}".`);
+    else if (result === 'done') onClose();
   };
   return (
     <div className="fade-in mb-4 rounded-xl border border-line bg-surface p-4" data-testid="new-project-dialog" onClick={(e) => e.stopPropagation()}>
       <div className="mb-3 flex items-center gap-2 text-[14px] font-semibold text-ink">
         <FolderInput size={15} /> New project
       </div>
-      <input className="field mb-3" placeholder="Project name, e.g. Sollit" value={name} onChange={(e) => setName(e.target.value)} autoFocus onKeyDown={(e) => e.key === 'Enter' && save()} />
-      <div className="label mb-1.5">Connections in it</div>
+      <input
+        className="field mb-3"
+        placeholder="Project name, e.g. Sollit"
+        value={name}
+        onChange={(e) => (setName(e.target.value), setError(null))}
+        autoFocus
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') save();
+          else if (e.key === 'Escape') onClose();
+        }}
+        data-testid="new-project-name"
+      />
+      {error && <div className="-mt-1.5 mb-3 text-[12.5px] text-danger">{error}</div>}
+      {connections.length > 0 && <div className="label mb-1.5">Connections in it (optional: you can add them later)</div>}
       <div className="max-h-60 space-y-0.5 overflow-y-auto">
         {connections.map((c) => (
           <label key={c.id} className="flex items-center gap-2 rounded-md px-2 py-1.5 text-[13px] hover:bg-surface-2">
@@ -548,7 +599,7 @@ function NewProjectDialog({ connections, projects, onClose }: { connections: Con
         <button className="btn btn-ghost" onClick={onClose}>
           Cancel
         </button>
-        <button className="btn btn-primary" onClick={save} disabled={!name.trim() || !picked.size}>
+        <button className="btn btn-primary" onClick={save} disabled={!name.trim()} data-testid="new-project-create">
           Create project
         </button>
       </div>

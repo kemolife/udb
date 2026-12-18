@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { effectiveProjects, relativeTime, groupByProject, insertGrouped, namePrefix, projectBadge, projectColor } from './projects';
+import { effectiveProjects, relativeTime, groupByProject, insertGrouped, namePrefix, projectBadge, projectColor, addKnownProjects, allProjectNames, sameProject, withEmptyProjects } from './projects';
 
 describe('projects', () => {
   it('gives each project a stable color and a short badge', () => {
@@ -65,5 +65,42 @@ describe('projects', () => {
     expect(relativeTime(now - 3 * 86400_000, now)).toBe('3 days ago');
     expect(relativeTime(now - 20 * 86400_000, now)).toBe('30 Sept');
   });
-});
 
+  it('remembers the projects typed on connections, once each', () => {
+    expect(addKnownProjects(['Sollit', 'shop ', ''], [{ group: 'sollit' }, { group: null }, { group: ' Solar' }, { group: 'Shop' }])).toEqual(['Sollit', 'shop', 'Solar']);
+  });
+
+  it('lists empty projects A–Z among the others, connections without a project last', () => {
+    const groups = [
+      { group: 'Beta', items: [1] },
+      { group: null, items: [2] },
+    ];
+    expect(withEmptyProjects(groups, ['Alpha', 'beta', 'Zed'])).toEqual([
+      { group: 'Alpha', items: [] },
+      { group: 'Beta', items: [1] },
+      { group: 'Zed', items: [] },
+      { group: null, items: [2] },
+    ]);
+  });
+
+  it('compares project names ignoring case and spaces everywhere', () => {
+    expect(sameProject(' Shop', 'shop')).toBe(true);
+    expect(sameProject('Shop', 'Shops')).toBe(false);
+    expect(sameProject('', '')).toBe(false);
+    // typed in two spellings: one project, the first spelling
+    const p = effectiveProjects([
+      { id: 'a', name: 'a', group: 'Shop' },
+      { id: 'b', name: 'b', group: 'shop ' },
+    ]);
+    expect([p.get('a')?.name, p.get('b')?.name]).toEqual(['Shop', 'Shop']);
+  });
+
+  it('lists every project once, A–Z, saved and guessed ones too', () => {
+    const connections = [
+      { id: 'a', name: '2solar dev' },
+      { id: 'b', name: '2Solar prod' },
+      { id: 'c', name: 'x', group: 'shop' },
+    ];
+    expect(allProjectNames(['Zed', 'Shop'], connections)).toEqual(['2solar', 'Shop', 'Zed']);
+  });
+});

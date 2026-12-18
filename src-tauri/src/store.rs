@@ -134,6 +134,29 @@ impl Store {
         self.secrets.delete(id)
     }
 
+    fn projects_path(&self) -> PathBuf {
+        self.dir.join("projects.json")
+    }
+
+    /// The projects the user made, kept apart from the connections so a project outlives its last
+    /// connection (a connection only carries its project's name).
+    pub fn projects(&self) -> AppResult<Vec<String>> {
+        Ok(read_json(&self.projects_path())?.unwrap_or_default())
+    }
+
+    /// Replaces the list: names trimmed, empty ones and repeats (ignoring case) left out, order kept.
+    pub fn save_projects(&self, names: Vec<String>) -> AppResult<Vec<String>> {
+        let _g = self.lock.lock();
+        let mut seen = std::collections::HashSet::new();
+        let list: Vec<String> = names
+            .into_iter()
+            .map(|n| n.trim().to_string())
+            .filter(|n| !n.is_empty() && seen.insert(n.to_lowercase()))
+            .collect();
+        write_json(&self.projects_path(), &list)?;
+        Ok(list)
+    }
+
     /// Appends a frontend error (with time) to client-errors.log; keeps the file below ~1 MB.
     pub fn log_client_error(&self, message: &str) -> AppResult<()> {
         append_log(&self.dir, message)
@@ -340,6 +363,16 @@ mod tests {
         store.delete_connection("a").unwrap();
         assert!(store.saved_queries("a").unwrap().is_empty());
         assert_eq!(store.saved_queries("b").unwrap().len(), 1);
+    }
+
+    #[test]
+    fn saves_projects_trimmed_once_each() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::new(dir.path().to_path_buf(), SecretStore::file(dir.path().join("secrets.json"))).unwrap();
+        assert!(store.projects().unwrap().is_empty());
+        let saved = store.save_projects(vec![" Sollit ".into(), "".into(), "sollit".into(), "Shop".into()]).unwrap();
+        assert_eq!(saved, vec!["Sollit", "Shop"]);
+        assert_eq!(store.projects().unwrap(), saved);
     }
 
     #[test]
