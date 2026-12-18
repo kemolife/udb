@@ -1,11 +1,11 @@
 import { installCli } from '../lib/cliInstall';
 import { ArrowLeft, ChevronRight, Database, FolderInput, FolderPlus, Loader2, MoreHorizontal, Pencil, Plus, Search, ShieldAlert, Trash2, Terminal } from 'lucide-react';
 import { tlsWarning } from '../lib/tls';
-import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import AppearanceSwitches from './Appearance';
 import { useDismiss } from '../lib/useDismiss';
-import { opensUp } from '../lib/menuPlacement';
+import { pointAnchor, useMenuPlacement, type Anchor } from '../lib/menuPlacement';
 import { confirmDialog } from '../lib/api';
 import { ENV_ORDER, groupByProject, projectBadge, projectColor, relativeTime, withEmptyProjects, type ProjectInfo } from '../lib/projects';
 import type { ConnectionConfig } from '../lib/types';
@@ -268,23 +268,15 @@ function ProjectCard({
   showUngroupedHint: boolean;
 }) {
   const lastUsed = useApp((s) => s.lastUsed);
-  const [menu, setMenu] = useState<string | null>(null);
-  // connection menu position (fixed, in a portal: inside the card it was hidden behind the next project)
-  const [menuAt, setMenuAt] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
-  const openConnMenu = (id: string, x: number, y: number) => {
-    setMenuAt({ x: Math.min(x, window.innerWidth - 168), y: y + 96 > window.innerHeight ? y - 96 : y });
-    setMenu(id);
-  };
+  // the open menu: a connection's (its id) or the project's ('__project'). Both are drawn in the portal,
+  // so the card (overflow hidden) cannot cut them off; they open above their button when there is no room below.
+  const [menu, setMenu] = useState<{ id: string; anchor: Anchor; align: 'left' | 'right' } | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const closeMenu = useCallback(() => setMenu(null), []);
   useDismiss(menuRef, closeMenu, !!menu);
-  // the project menu opens above its button when the list has no room for it below (decided before it is painted)
-  const [menuUp, setMenuUp] = useState(false);
-  useLayoutEffect(() => {
-    const el = menuRef.current;
-    if (menu !== '__project' || !el) return setMenuUp(false);
-    setMenuUp(opensUp(el));
-  }, [menu]);
+  const menuStyle = useMenuPlacement(menuRef, menu?.anchor ?? null, menu?.align ?? 'right', closeMenu);
+  /** opens a menu under a ⋯ button, right edges lined up */
+  const openMenuAt = (id: string, button: Element) => setMenu({ id, anchor: button.getBoundingClientRect(), align: 'right' });
   const [over, setOver] = useState(false);
   const sorted = [...items].sort((a, b) => (ENV_ORDER[a.environment] ?? 9) - (ENV_ORDER[b.environment] ?? 9) || a.name.localeCompare(b.name));
   const counts = new Map<string, number>();
@@ -301,23 +293,13 @@ function ProjectCard({
     const next = renaming?.trim();
     setRenaming(null);
     if (!save || !next || next === name) return;
-    // first the saved name: an empty project may only take a free name
-    if (!useApp.getState().renameProject(name!, next) && !items.length) {
-      useApp.getState().toast(`There is already a project called "${next}".`, 'error');
-      return;
-    }
-    if (!items.length) return;
-    await useApp.getState().setProject(
-      items.map((c) => c.id),
-      next,
-    );
+    // moves the connections too; onto a taken name it asks to merge
+    await useApp.getState().renameProject(name!, next);
   };
 
   return (
     <section
-      // no overflow-hidden: it cut off the project menu. The header and the last row round their own corners;
-      // the card with the open menu goes above the cards after it.
-      className={cx('relative rounded-xl border bg-surface transition-shadow', menu === '__project' && 'z-20', over ? 'border-accent shadow-[0_0_0_3px_var(--accent-soft)]' : 'border-line')}
+      className={cx('overflow-hidden rounded-xl border bg-surface transition-shadow', over ? 'border-accent shadow-[0_0_0_3px_var(--accent-soft)]' : 'border-line')}
       data-testid="project-group"
       onDragOver={(e) => {
         if (!e.dataTransfer.types.includes('application/x-rowline-connection')) return;
@@ -331,7 +313,7 @@ function ProjectCard({
         if (id && !items.some((c) => c.id === id)) onDropConnection(id);
       }}
     >
-      <div className={cx('flex cursor-default items-center gap-3 rounded-t-xl bg-surface-2/50 px-4 py-2.5 hover:bg-surface-2', open ? 'border-b border-line' : 'rounded-b-xl')} onClick={onToggle} data-testid="project-header">
+      <div className={cx('flex cursor-default items-center gap-3 bg-surface-2/50 px-4 py-2.5 hover:bg-surface-2', open && 'border-b border-line')} onClick={onToggle} data-testid="project-header">
         <ChevronRight size={13} className={cx('shrink-0 text-ink-3 transition-transform', open && 'rotate-90')} />
         {name && color ? (
           <span
@@ -386,17 +368,19 @@ function ProjectCard({
               className="icon-btn h-7 w-7"
               onClick={(e) => {
                 e.stopPropagation();
-                setMenu('__project');
+                openMenuAt('__project', e.currentTarget);
               }}
               title="Project settings"
               aria-label="Project settings"
             >
               <MoreHorizontal size={15} />
             </button>
-            {menu === '__project' && (
+            {menu?.id === '__project' &&
+              createPortal(
               <div
                 ref={menuRef}
-                className={cx('fade-in absolute right-0 z-20 w-52 rounded-lg border border-line-strong bg-surface-2 p-1 text-[12.5px] shadow-[var(--shadow)]', menuUp ? 'bottom-8' : 'top-8')}
+                className="fade-in fixed z-50 w-52 rounded-lg border border-line-strong bg-surface-2 p-1 text-[12.5px] shadow-[var(--shadow)]"
+                style={menuStyle}
                 onClick={(e) => e.stopPropagation()}
                 data-testid="project-menu"
               >
@@ -445,7 +429,8 @@ function ProjectCard({
                     Ungroup connections
                   </button>
                 )}
-              </div>
+              </div>,
+              document.getElementById('portal') ?? document.body,
             )}
           </div>
         )}
@@ -467,7 +452,7 @@ function ProjectCard({
                 }}
                 data-testid="connection-card"
                 className={cx(
-                  'group relative grid cursor-default grid-cols-[32px_minmax(0,1fr)_auto_auto] items-center gap-3.5 py-3 pl-11 pr-4 last:rounded-b-xl hover:bg-surface-2/50',
+                  'group relative grid cursor-default grid-cols-[32px_minmax(0,1fr)_auto_auto] items-center gap-3.5 py-3 pl-11 pr-4 hover:bg-surface-2/50',
                   i > 0 && 'border-t border-line',
                   connecting === c.id && 'opacity-70',
                 )}
@@ -475,7 +460,7 @@ function ProjectCard({
                 onDoubleClick={() => onConnect(c.id)}
                 onContextMenu={(e) => {
                   e.preventDefault();
-                  openConnMenu(c.id, e.clientX, e.clientY);
+                  setMenu({ id: c.id, anchor: pointAnchor(e.clientX, e.clientY), align: 'left' });
                 }}
                 onKeyDown={(e) => e.key === 'Enter' && onConnect(c.id)}
               >
@@ -511,8 +496,7 @@ function ProjectCard({
                       className="icon-btn opacity-0 group-hover:opacity-100"
                       onClick={(e) => {
                         e.stopPropagation();
-                        const r = e.currentTarget.getBoundingClientRect();
-                        openConnMenu(c.id, r.right - 160, r.bottom + 4);
+                        openMenuAt(c.id, e.currentTarget);
                       }}
                       aria-label="More"
                     >
@@ -523,9 +507,9 @@ function ProjectCard({
                     </button>
                   </div>
                 )}
-                {menu === c.id &&
+                {menu?.id === c.id &&
                   createPortal(
-                  <div ref={menuRef} className="fade-in fixed z-50 w-40 rounded-lg border border-line-strong bg-surface-2 p-1 text-[12.5px] shadow-[var(--shadow)]" style={{ left: menuAt.x, top: menuAt.y }} data-testid="connection-menu">
+                  <div ref={menuRef} className="fade-in fixed z-50 w-40 rounded-lg border border-line-strong bg-surface-2 p-1 text-[12.5px] shadow-[var(--shadow)]" style={menuStyle} data-testid="connection-menu">
                     <button className={MENU_ITEM} onClick={() => (setMenu(null), onEdit(c))}>
                       <Pencil size={14} /> Edit
                     </button>
@@ -566,12 +550,10 @@ function NewProjectDialog({ connections, projects, onClose }: { connections: Con
   const save = async () => {
     const n = name.trim();
     if (!n) return;
-    if (picked.size) await useApp.getState().setProject([...picked], n);
-    else if (!useApp.getState().createProject(n)) {
-      setError(`There is already a project called "${n}".`);
-      return;
-    }
-    onClose();
+    // a taken name: with connections ticked it asks to move them there, without it says so here
+    const result = await useApp.getState().createProject(n, [...picked]);
+    if (result === 'taken') setError(`There is already a project called "${n}".`);
+    else if (result === 'done') onClose();
   };
   return (
     <div className="fade-in mb-4 rounded-xl border border-line bg-surface p-4" data-testid="new-project-dialog" onClick={(e) => e.stopPropagation()}>

@@ -2,7 +2,7 @@ import { create } from 'zustand';
 import { api, confirmDialog } from '../lib/api';
 import type { FilterRule } from '../lib/filters';
 import { useMemo } from 'react';
-import { effectiveProjects, insertGrouped, addKnownProjects, type ProjectInfo } from '../lib/projects';
+import { addKnownProjects, allProjectNames, effectiveProjects, insertGrouped, sameProject, uniqueProjects, type ProjectInfo } from '../lib/projects';
 import type { ConnectionConfig, ConnectionInput, DbObject, ObjectKind, ServerInfo, SortSpec } from '../lib/types';
 
 export type ThemeMode = 'system' | 'light' | 'dark';
@@ -135,11 +135,14 @@ export interface AppState {
   setProject: (ids: string[], project: string | null) => Promise<void>;
   /** the projects the user made (remembered on this Mac): one stays, empty, when its last connection goes */
   savedProjects: string[];
-  /** Makes an empty project; false when a project of that name exists already */
-  createProject: (name: string) => boolean;
-  /** Renames a saved project; an empty one only to a free name (one with connections may merge) */
-  renameProject: (from: string, to: string) => boolean;
-  deleteProject: (name: string) => void;
+  /**
+   * Makes a project, with these connections in it. A taken name: with connections, asks to move them into
+   * that project ('done' or 'cancelled'); without, 'taken'.
+   */
+  createProject: (name: string, ids?: string[]) => Promise<'done' | 'taken' | 'cancelled'>;
+  /** Renames a project and moves its connections, in one step; onto a taken name it asks to merge. */
+  renameProject: (from: string, to: string) => Promise<void>;
+  deleteProject: (name: string) => Promise<void>;
   /** `database`: run in this database instead of the selected one (Claude "Open in grid") */
   openQuery: (cid: string, sql?: string, opts?: QueryOpenOptions) => void;
   updateTab: (cid: string, tabId: string, patch: Partial<TableTab> | Partial<QueryTab> | Partial<DiagramTab>) => void;
@@ -224,11 +227,25 @@ export const useApp = create<AppState>((set, get) => {
   };
 
   /** every project name: saved ones and those of the connections (typed or guessed) */
-  const projectNames = () => [...get().savedProjects, ...[...effectiveProjects(get().connections).values()].map((p) => p.name)];
-  const saveProjects = (savedProjects: string[]) => {
+  /** Saves the project list next to the connections; throws when it cannot. */
+  const saveProjects = async (savedProjects: string[]) => {
     set({ savedProjects });
-    writeJson('rowline.projects', savedProjects);
+    set({ savedProjects: await api.saveProjects(savedProjects) });
   };
+  /** Puts connections into a project and saves them; throws on the first one that cannot be saved. */
+  const moveConnections = async (ids: string[], project: string | null) => {
+    const group = project?.trim() || null;
+    for (const id of ids) {
+      const c = get().connections.find((x) => x.id === id);
+      if (!c || (c.group ?? null) === group) continue;
+      const saved = await api.saveConnection({ ...c, group, password: undefined });
+      patchSession(id, () => ({ config: saved }));
+    }
+    await get().loadConnections();
+    for (const id of ids) if (get().workspaces[id]) set({ openOrder: insertGrouped(get().openOrder, id, (o) => projectOf(o)) });
+  };
+  /** the project of that name (any case), as it is spelled in the list */
+  const findProject = (name: string) => allProjectNames(get().savedProjects, get().connections).find((p) => sameProject(p, name));
 
   return {
     theme: readTheme(),
@@ -245,7 +262,7 @@ export const useApp = create<AppState>((set, get) => {
     pinned: readJson('rowline.pinned', {}),
     lastUsed: readJson('rowline.lastUsed', {}),
     recent: readJson('rowline.recent', {}),
-    savedProjects: readJson<string[]>('rowline.projects', []),
+    savedProjects: [],
     editing: null,
     paletteOpen: false,
     toasts: [],
@@ -273,11 +290,14 @@ export const useApp = create<AppState>((set, get) => {
 
     loadConnections: async () => {
       try {
-        const connections = await api.listConnections();
-        set({ connections });
-        // remember every project typed on a connection, so it outlives its last connection
-        const savedProjects = addKnownProjects(get().savedProjects, connections);
-        if (savedProjects.length !== get().savedProjects.length) saveProjects(savedProjects);
+        const [connections, stored] = await Promise.all([api.listConnections(), api.listProjects()]);
+        set({ connections, savedProjects: stored });
+        // remember every project typed on a connection, so it outlives its last connection; projects made
+        // by an earlier build lived in this Mac's localStorage: they move to the saved list once
+        const legacy = readJson<string[]>('rowline.projects', []);
+        const savedProjects = addKnownProjects([...stored, ...legacy], connections);
+        if (savedProjects.join('\n') !== stored.join('\n')) await saveProjects(savedProjects);
+        if (legacy.length) localStorage.removeItem('rowline.projects');
       } catch (e) {
         get().toast(`Could not load connections: ${(e as Error).message}`, 'error');
       }
@@ -538,38 +558,58 @@ export const useApp = create<AppState>((set, get) => {
     },
 
     setProject: async (ids, project) => {
-      const group = project?.trim() || null;
       try {
-        for (const id of ids) {
-          const c = get().connections.find((x) => x.id === id);
-          if (!c || (c.group ?? null) === group) continue;
-          const saved = await api.saveConnection({ ...c, group, password: undefined });
-          patchSession(id, () => ({ config: saved }));
-        }
-        await get().loadConnections();
-        for (const id of ids) if (get().workspaces[id]) set({ openOrder: insertGrouped(get().openOrder, id, (o) => projectOf(o)) });
+        await moveConnections(ids, project);
       } catch (e) {
         get().toast((e as Error).message, 'error');
       }
     },
 
-    createProject: (name) => {
+    createProject: async (name, ids = []) => {
       const n = name.trim();
-      if (!n || projectNames().some((p) => p.toLowerCase() === n.toLowerCase())) return false;
-      saveProjects([...get().savedProjects, n]);
-      return true;
+      if (!n) return 'cancelled';
+      const existing = findProject(n);
+      if (existing && !ids.length) return 'taken';
+      if (existing && !(await confirmDialog(`There is already a project called "${existing}". Move ${ids.length === 1 ? 'the connection' : `the ${ids.length} connections`} into it?`))) {
+        return 'cancelled';
+      }
+      try {
+        if (!existing) await saveProjects([...get().savedProjects, n]);
+        if (ids.length) await moveConnections(ids, existing ?? n);
+        return 'done';
+      } catch (e) {
+        get().toast((e as Error).message, 'error');
+        return 'cancelled';
+      }
     },
 
-    renameProject: (from, to) => {
+    renameProject: async (from, to) => {
       const n = to.trim();
-      if (!n || n === from) return false;
-      const hasConnections = [...effectiveProjects(get().connections).values()].some((p) => p.name === from);
-      if (!hasConnections && projectNames().some((p) => p !== from && p.toLowerCase() === n.toLowerCase())) return false;
-      saveProjects(addKnownProjects(get().savedProjects.map((p) => (p === from ? n : p)), []));
-      return true;
+      if (!n || n === from) return;
+      // the connections in it, guessed ones included: a rename makes their project typed
+      const ids = [...effectiveProjects(get().connections)].filter(([, p]) => sameProject(p.name, from)).map(([id]) => id);
+      const clash = allProjectNames(get().savedProjects, get().connections).find((p) => sameProject(p, n) && !sameProject(p, from));
+      if (clash) {
+        const moves = ids.length ? ` Its ${ids.length === 1 ? 'connection moves' : `${ids.length} connections move`} there.` : '';
+        if (!(await confirmDialog(`There is already a project called "${clash}". Merge "${from}" into it?${moves}`))) return;
+      }
+      const target = clash ?? n;
+      try {
+        // first the connections: if one cannot be saved, the list keeps the old name, which still has connections
+        if (ids.length) await moveConnections(ids, target);
+        await saveProjects(uniqueProjects(get().savedProjects.flatMap((p) => (sameProject(p, from) ? [target] : [p]))));
+      } catch (e) {
+        get().toast((e as Error).message, 'error');
+      }
     },
 
-    deleteProject: (name) => saveProjects(get().savedProjects.filter((p) => p !== name)),
+    deleteProject: async (name) => {
+      try {
+        await saveProjects(get().savedProjects.filter((p) => !sameProject(p, name)));
+      } catch (e) {
+        get().toast((e as Error).message, 'error');
+      }
+    },
 
     togglePin: (cid, table) => {
       const w = get().workspaces[cid];

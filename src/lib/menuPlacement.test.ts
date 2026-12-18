@@ -1,34 +1,26 @@
-// @vitest-environment jsdom
 import { describe, expect, it } from 'vitest';
-import { opensUp } from './menuPlacement';
+import { placeMenu, pointAnchor } from './menuPlacement';
 
-const rect = (top: number, height: number) => ({ top, bottom: top + height, height, left: 0, right: 0, width: 0, x: 0, y: top, toJSON: () => ({}) }) as DOMRect;
+const view = { width: 1000, height: 600 };
+const size = { width: 200, height: 120 };
+/** a 28px ⋯ button whose right edge is at x 900 */
+const button = (top: number) => ({ top, bottom: top + 28, left: 872, right: 900 });
 
-/** a scrolling list (top..bottom) holding a 28px button at buttonTop and a 120px menu below it */
-function setup(list: [number, number], buttonTop: number) {
-  const scroller = document.createElement('div');
-  scroller.style.overflowY = 'auto';
-  const button = document.createElement('div');
-  const menu = document.createElement('div');
-  button.appendChild(menu);
-  scroller.appendChild(button);
-  document.body.appendChild(scroller);
-  scroller.getBoundingClientRect = () => rect(list[0], list[1] - list[0]);
-  button.getBoundingClientRect = () => rect(buttonTop, 28);
-  menu.getBoundingClientRect = () => rect(buttonTop + 32, 120);
-  return menu;
-}
-
-describe('opensUp', () => {
-  it('stays below when it fits', () => {
-    expect(opensUp(setup([0, 600], 100))).toBe(false);
+describe('placeMenu', () => {
+  it('opens below a button, right edges lined up', () => {
+    expect(placeMenu(button(100), size, view, 'right')).toEqual({ left: 700, top: 132 });
   });
 
-  it('opens above when it would run past the bottom of the list', () => {
-    expect(opensUp(setup([0, 600], 500))).toBe(true);
+  it('opens above when it would run past the bottom of the window', () => {
+    expect(placeMenu(button(500), size, view, 'right')).toEqual({ left: 700, top: 376 });
   });
 
   it('stays below when there is no room above either', () => {
-    expect(opensUp(setup([0, 160], 60))).toBe(false);
+    expect(placeMenu(button(60), size, { width: 1000, height: 200 }, 'right').top).toBe(92);
+  });
+
+  it('opens at a right-click point and stays inside the window', () => {
+    expect(placeMenu(pointAnchor(300, 200), size, view, 'left')).toEqual({ left: 300, top: 204 });
+    expect(placeMenu(pointAnchor(950, 200), size, view, 'left').left).toBe(792);
   });
 });

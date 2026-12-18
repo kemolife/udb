@@ -8,6 +8,11 @@ use crate::manager::Session;
 use crate::model::*;
 
 #[derive(serde::Deserialize)]
+struct ProjectsArgs {
+    names: Vec<String>,
+}
+
+#[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct ActiveDatabaseArgs {
     id: String,
@@ -15,7 +20,7 @@ struct ActiveDatabaseArgs {
     database: Option<String>,
 }
 
-pub(super) const COMMANDS: &[&str] = &["list_connections", "save_connection", "delete_connection", "test_connection", "list_databases_for", "connect", "disconnect", "set_active_database"];
+pub(super) const COMMANDS: &[&str] = &["list_connections", "save_connection", "delete_connection", "test_connection", "list_databases_for", "connect", "disconnect", "set_active_database", "list_projects", "save_projects"];
 
 pub(super) async fn run(state: &AppState, command: &str, args: Value) -> AppResult<Value> {
     match command {
@@ -64,6 +69,12 @@ pub(super) async fn run(state: &AppState, command: &str, args: Value) -> AppResu
             let a: ActiveDatabaseArgs = parse(args)?;
             state.manager.set_database(&a.id, a.database.as_deref());
             ok(true)
+        }
+        // projects (connection groups) the user made, empty ones included
+        "list_projects" => ok(state.store.projects()?),
+        "save_projects" => {
+            let a: ProjectsArgs = parse(args)?;
+            ok(state.store.save_projects(a.names)?)
         }
         other => Err(super::unknown(other)),
     }

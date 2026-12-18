@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const confirmAnswer = { value: true };
+const savedProjectsFile = { value: [] as string[] };
 vi.mock('../lib/api', () => ({
   isTauri: false,
   api: {
@@ -12,11 +13,15 @@ vi.mock('../lib/api', () => ({
     saveConnection: vi.fn(async (c: unknown) => c),
     listDatabases: vi.fn(async () => ['shop']),
     listObjects: vi.fn(async () => [{ name: 'orders', kind: 'table', rowEstimate: 1 }]),
+    // projects.json, kept in memory
+    listProjects: vi.fn(async () => [...savedProjectsFile.value]),
+    saveProjects: vi.fn(async (names: string[]) => (savedProjectsFile.value = [...names])),
   },
   confirmDialog: vi.fn(async () => confirmAnswer.value),
 }));
 
-import { api } from '../lib/api';
+import { api, confirmDialog } from '../lib/api';
+import type { ConnectionConfig } from '../lib/types';
 import { activeWorkspace, needsReconnect, useApp } from './app';
 
 const conn = (id: string, engine: 'mysql' | 'sqlite' = 'mysql') => ({ id, name: id, engine, environment: 'dev' as const });
@@ -303,34 +308,78 @@ describe('color style', () => {
 });
 
 describe('saved projects', () => {
-  beforeEach(() => {
+  /** connections in the "file": a typed project "Shop" with one connection */
+  const files = (connections: ConnectionConfig[]) => vi.mocked(api.listConnections).mockImplementation(async () => connections.map((c) => ({ ...c })));
+
+  beforeEach(async () => {
     localStorage.clear();
-    useApp.setState({ connections: [{ ...conn('a'), group: 'Shop' }], savedProjects: [] });
+    savedProjectsFile.value = [];
+    confirmAnswer.value = true;
+    vi.mocked(confirmDialog).mockClear();
+    vi.mocked(api.saveConnection).mockImplementation(async (c) => c as never);
+    files([{ ...conn('a'), group: 'Shop' }]);
+    await useApp.getState().loadConnections();
   });
 
-  it('creates an empty one, refusing a name that is taken', () => {
-    expect(useApp.getState().createProject(' Sollit ')).toBe(true);
-    expect(useApp.getState().createProject('sollit')).toBe(false);
-    expect(useApp.getState().createProject('shop')).toBe(false);
-    expect(useApp.getState().savedProjects).toEqual(['Sollit']);
-    expect(JSON.parse(localStorage.getItem('rowline.projects')!)).toEqual(['Sollit']);
+  it('saves the projects of the connections next to them', () => {
+    expect(useApp.getState().savedProjects).toEqual(['Shop']);
+    expect(savedProjectsFile.value).toEqual(['Shop']);
   });
 
-  it('renames an empty one only to a free name, and deletes it', () => {
-    useApp.getState().createProject('Sollit');
-    expect(useApp.getState().renameProject('Sollit', 'Shop')).toBe(false);
-    expect(useApp.getState().renameProject('Sollit', 'Solar')).toBe(true);
-    expect(useApp.getState().savedProjects).toEqual(['Solar']);
-    useApp.getState().deleteProject('Solar');
-    expect(useApp.getState().savedProjects).toEqual([]);
+  it('moves projects of an earlier build out of localStorage once', async () => {
+    localStorage.setItem('rowline.projects', JSON.stringify(['Sollit', 'shop']));
+    await useApp.getState().loadConnections();
+    expect(savedProjectsFile.value).toEqual(['Shop', 'Sollit']);
+    expect(localStorage.getItem('rowline.projects')).toBeNull();
   });
 
-  it('keeps a project after its last connection is gone', async () => {
-    vi.mocked(api.listConnections).mockResolvedValueOnce([{ ...conn('a'), group: 'Shop' }]);
+  it('creates an empty one; a taken name (any case) is refused', async () => {
+    expect(await useApp.getState().createProject(' Sollit ')).toBe('done');
+    expect(await useApp.getState().createProject('sollit')).toBe('taken');
+    expect(await useApp.getState().createProject('SHOP')).toBe('taken');
+    expect(savedProjectsFile.value).toEqual(['Shop', 'Sollit']);
+  });
+
+  it('with connections ticked, a taken name asks to move them there', async () => {
+    files([{ ...conn('a'), group: 'Shop' }, conn('b')]);
+    await useApp.getState().loadConnections();
+    confirmAnswer.value = false;
+    expect(await useApp.getState().createProject('shop', ['b'])).toBe('cancelled');
+    expect(api.saveConnection).not.toHaveBeenCalledWith(expect.objectContaining({ id: 'b' }));
+    confirmAnswer.value = true;
+    expect(await useApp.getState().createProject('shop', ['b'])).toBe('done');
+    expect(api.saveConnection).toHaveBeenCalledWith(expect.objectContaining({ id: 'b', group: 'Shop' }));
+  });
+
+  it('renames a project and moves its connections in one step', async () => {
+    await useApp.getState().renameProject('Shop', 'Store');
+    expect(api.saveConnection).toHaveBeenCalledWith(expect.objectContaining({ id: 'a', group: 'Store' }));
+    expect(savedProjectsFile.value).toEqual(['Store']);
+  });
+
+  it('keeps the old name when a connection cannot be moved', async () => {
+    vi.mocked(api.saveConnection).mockRejectedValueOnce(new Error('disk full'));
+    await useApp.getState().renameProject('Shop', 'Store');
+    expect(savedProjectsFile.value).toEqual(['Shop']);
+  });
+
+  it('asks before renaming onto a taken name, empty project or not', async () => {
+    await useApp.getState().createProject('Sollit');
+    confirmAnswer.value = false;
+    await useApp.getState().renameProject('Sollit', 'shop');
+    expect(confirmDialog).toHaveBeenCalledTimes(1);
+    expect(savedProjectsFile.value).toEqual(['Shop', 'Sollit']);
+    confirmAnswer.value = true;
+    await useApp.getState().renameProject('Shop', 'sollit');
+    expect(api.saveConnection).toHaveBeenCalledWith(expect.objectContaining({ id: 'a', group: 'Sollit' }));
+    expect(savedProjectsFile.value).toEqual(['Sollit']);
+  });
+
+  it('keeps a project after its last connection is gone, until it is deleted', async () => {
+    files([]);
     await useApp.getState().loadConnections();
     expect(useApp.getState().savedProjects).toEqual(['Shop']);
-    vi.mocked(api.listConnections).mockResolvedValueOnce([]);
-    await useApp.getState().loadConnections();
-    expect(useApp.getState().savedProjects).toEqual(['Shop']);
+    await useApp.getState().deleteProject('shop');
+    expect(savedProjectsFile.value).toEqual([]);
   });
 });
