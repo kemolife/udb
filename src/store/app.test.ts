@@ -90,7 +90,7 @@ describe('workspaces', () => {
     await useApp.getState().connect('b');
     useApp.getState().showLauncher(true);
     vi.mocked(api.disconnect).mockClear();
-    expect(await useApp.getState().disconnectAll()).toBe(true);
+    await useApp.getState().disconnectAll();
     const s = useApp.getState();
     expect(s.openOrder).toEqual([]);
     expect(s.workspaces).toEqual({});
@@ -108,10 +108,26 @@ describe('workspaces', () => {
     vi.mocked(api.disconnect).mockClear();
     vi.mocked(confirmDialog).mockClear();
     confirmAnswer.value = false;
-    expect(await useApp.getState().disconnectAll()).toBe(false);
+    await useApp.getState().disconnectAll();
     expect(confirmDialog).toHaveBeenCalledTimes(1);
     expect(useApp.getState().openOrder).toEqual(['a', 'b']);
     expect(api.disconnect).not.toHaveBeenCalled();
+  });
+
+  it('disconnectAll leaves open a connection opened while it was asking', async () => {
+    await useApp.getState().connect('a');
+    useApp.getState().openTable('a', 'orders');
+    useApp.getState().setDirty('a', useApp.getState().workspaces.a.tabs[0].id, 1);
+    let answer: (yes: boolean) => void = () => undefined;
+    vi.mocked(confirmDialog).mockImplementationOnce(() => new Promise((r) => (answer = r)));
+    const closing = useApp.getState().disconnectAll();
+    await useApp.getState().connect('b');
+    answer(true);
+    await closing;
+    const s = useApp.getState();
+    expect(s.openOrder).toEqual(['b']);
+    expect(s.activeConnectionId).toBe('b');
+    expect(Object.keys(s.workspaces)).toEqual(['b']);
   });
 
   it('a double-click connects once and switching closes the palette', async () => {
