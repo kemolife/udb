@@ -2,7 +2,7 @@ import { create } from 'zustand';
 import { api, confirmDialog } from '../lib/api';
 import type { FilterRule } from '../lib/filters';
 import { useMemo } from 'react';
-import { effectiveProjects, insertGrouped, type ProjectInfo } from '../lib/projects';
+import { effectiveProjects, insertGrouped, addKnownProjects, type ProjectInfo } from '../lib/projects';
 import type { ConnectionConfig, ConnectionInput, DbObject, ObjectKind, ServerInfo, SortSpec } from '../lib/types';
 
 export type ThemeMode = 'system' | 'light' | 'dark';
@@ -133,6 +133,13 @@ export interface AppState {
   lastUsed: Record<string, number>;
   /** puts connections into a project (null: no project); saves each connection */
   setProject: (ids: string[], project: string | null) => Promise<void>;
+  /** the projects the user made (remembered on this Mac): one stays, empty, when its last connection goes */
+  savedProjects: string[];
+  /** Makes an empty project; false when a project of that name exists already */
+  createProject: (name: string) => boolean;
+  /** Renames a saved project; an empty one only to a free name (one with connections may merge) */
+  renameProject: (from: string, to: string) => boolean;
+  deleteProject: (name: string) => void;
   /** `database`: run in this database instead of the selected one (Claude "Open in grid") */
   openQuery: (cid: string, sql?: string, opts?: QueryOpenOptions) => void;
   updateTab: (cid: string, tabId: string, patch: Partial<TableTab> | Partial<QueryTab> | Partial<DiagramTab>) => void;
@@ -216,6 +223,13 @@ export const useApp = create<AppState>((set, get) => {
     return effectiveProjects(all).get(id)?.name ?? null;
   };
 
+  /** every project name: saved ones and those of the connections (typed or guessed) */
+  const projectNames = () => [...get().savedProjects, ...[...effectiveProjects(get().connections).values()].map((p) => p.name)];
+  const saveProjects = (savedProjects: string[]) => {
+    set({ savedProjects });
+    writeJson('rowline.projects', savedProjects);
+  };
+
   return {
     theme: readTheme(),
     colorStyle: readColorStyle(),
@@ -231,6 +245,7 @@ export const useApp = create<AppState>((set, get) => {
     pinned: readJson('rowline.pinned', {}),
     lastUsed: readJson('rowline.lastUsed', {}),
     recent: readJson('rowline.recent', {}),
+    savedProjects: readJson<string[]>('rowline.projects', []),
     editing: null,
     paletteOpen: false,
     toasts: [],
@@ -258,7 +273,11 @@ export const useApp = create<AppState>((set, get) => {
 
     loadConnections: async () => {
       try {
-        set({ connections: await api.listConnections() });
+        const connections = await api.listConnections();
+        set({ connections });
+        // remember every project typed on a connection, so it outlives its last connection
+        const savedProjects = addKnownProjects(get().savedProjects, connections);
+        if (savedProjects.length !== get().savedProjects.length) saveProjects(savedProjects);
       } catch (e) {
         get().toast(`Could not load connections: ${(e as Error).message}`, 'error');
       }
@@ -533,6 +552,24 @@ export const useApp = create<AppState>((set, get) => {
         get().toast((e as Error).message, 'error');
       }
     },
+
+    createProject: (name) => {
+      const n = name.trim();
+      if (!n || projectNames().some((p) => p.toLowerCase() === n.toLowerCase())) return false;
+      saveProjects([...get().savedProjects, n]);
+      return true;
+    },
+
+    renameProject: (from, to) => {
+      const n = to.trim();
+      if (!n || n === from) return false;
+      const hasConnections = [...effectiveProjects(get().connections).values()].some((p) => p.name === from);
+      if (!hasConnections && projectNames().some((p) => p !== from && p.toLowerCase() === n.toLowerCase())) return false;
+      saveProjects(addKnownProjects(get().savedProjects.map((p) => (p === from ? n : p)), []));
+      return true;
+    },
+
+    deleteProject: (name) => saveProjects(get().savedProjects.filter((p) => p !== name)),
 
     togglePin: (cid, table) => {
       const w = get().workspaces[cid];

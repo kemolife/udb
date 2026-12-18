@@ -301,3 +301,36 @@ describe('color style', () => {
     expect(useApp.getState().colorStyle).toBe('blue');
   });
 });
+
+describe('saved projects', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    useApp.setState({ connections: [{ ...conn('a'), group: 'Shop' }], savedProjects: [] });
+  });
+
+  it('creates an empty one, refusing a name that is taken', () => {
+    expect(useApp.getState().createProject(' Sollit ')).toBe(true);
+    expect(useApp.getState().createProject('sollit')).toBe(false);
+    expect(useApp.getState().createProject('shop')).toBe(false);
+    expect(useApp.getState().savedProjects).toEqual(['Sollit']);
+    expect(JSON.parse(localStorage.getItem('rowline.projects')!)).toEqual(['Sollit']);
+  });
+
+  it('renames an empty one only to a free name, and deletes it', () => {
+    useApp.getState().createProject('Sollit');
+    expect(useApp.getState().renameProject('Sollit', 'Shop')).toBe(false);
+    expect(useApp.getState().renameProject('Sollit', 'Solar')).toBe(true);
+    expect(useApp.getState().savedProjects).toEqual(['Solar']);
+    useApp.getState().deleteProject('Solar');
+    expect(useApp.getState().savedProjects).toEqual([]);
+  });
+
+  it('keeps a project after its last connection is gone', async () => {
+    vi.mocked(api.listConnections).mockResolvedValueOnce([{ ...conn('a'), group: 'Shop' }]);
+    await useApp.getState().loadConnections();
+    expect(useApp.getState().savedProjects).toEqual(['Shop']);
+    vi.mocked(api.listConnections).mockResolvedValueOnce([]);
+    await useApp.getState().loadConnections();
+    expect(useApp.getState().savedProjects).toEqual(['Shop']);
+  });
+});

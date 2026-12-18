@@ -122,6 +122,30 @@ export function effectiveProjects(connections: Guessable[]): Map<string, Project
   return out;
 }
 
+/**
+ * The projects the user has made, kept apart from the connections: a project is otherwise only a name
+ * on its connections, and would vanish with its last connection. Adds the projects typed on connections.
+ */
+export function addKnownProjects(names: string[], connections: { group?: string | null }[]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const n of [...names, ...connections.map((c) => c.group ?? '')]) {
+    const name = n.trim();
+    if (!name || seen.has(name.toLowerCase())) continue;
+    seen.add(name.toLowerCase());
+    out.push(name);
+  }
+  return out;
+}
+
+/** Groups for the start screen: projects with connections and empty ones, A–Z; connections without a project last */
+export function withEmptyProjects<T>(groups: { group: string | null; items: T[] }[], empty: string[]): { group: string | null; items: T[] }[] {
+  const taken = new Set(groups.map((g) => g.group?.toLowerCase()).filter(Boolean));
+  const named = [...groups.filter((g) => g.group), ...empty.filter((n) => !taken.has(n.toLowerCase())).map((group) => ({ group, items: [] as T[] }))];
+  named.sort((a, b) => a.group!.localeCompare(b.group!));
+  return [...named, ...groups.filter((g) => !g.group)];
+}
+
 /** "5 min ago", "2 h ago", "Yesterday", "3 days ago", "12 Oct" */
 export function relativeTime(ts: number | undefined, now = Date.now()): string {
   if (!ts) return 'Never';

@@ -21,8 +21,8 @@ const CLAUDE_ACCESS: { value: ClaudeAccess; label: string; hint: string }[] = [
 ];
 
 export default function ConnectionForm() {
-  // existing projects, for the suggestions (joined to a string so the selector result stays stable)
-  const projects = useApp((st) => [...new Set(st.connections.map((c) => c.group?.trim()).filter((g): g is string => !!g))].sort().join('\n'))
+  // existing projects, empty ones too, for the suggestions (joined to a string so the selector result stays stable)
+  const projects = useApp((st) => [...new Set([...st.connections.map((c) => c.group?.trim()), ...st.savedProjects].filter((g): g is string => !!g))].sort().join('\n'))
     .split('\n')
     .filter(Boolean);
   const editing = useApp((s) => s.editing)!;
