@@ -85,6 +85,51 @@ describe('workspaces', () => {
     expect(useApp.getState().openOrder).toEqual(['a']);
   });
 
+  it('disconnectAll closes every connection and returns to the start screen', async () => {
+    await useApp.getState().connect('a');
+    await useApp.getState().connect('b');
+    useApp.getState().showLauncher(true);
+    vi.mocked(api.disconnect).mockClear();
+    await useApp.getState().disconnectAll();
+    const s = useApp.getState();
+    expect(s.openOrder).toEqual([]);
+    expect(s.workspaces).toEqual({});
+    expect(s.activeConnectionId).toBeNull();
+    expect(s.launcherOpen).toBe(false);
+    expect(api.disconnect).toHaveBeenCalledWith('a');
+    expect(api.disconnect).toHaveBeenCalledWith('b');
+  });
+
+  it('disconnectAll asks once about unsaved edits and keeps everything open on cancel', async () => {
+    await useApp.getState().connect('a');
+    await useApp.getState().connect('b');
+    useApp.getState().openTable('a', 'orders');
+    useApp.getState().setDirty('a', useApp.getState().workspaces.a.tabs[0].id, 1);
+    vi.mocked(api.disconnect).mockClear();
+    vi.mocked(confirmDialog).mockClear();
+    confirmAnswer.value = false;
+    await useApp.getState().disconnectAll();
+    expect(confirmDialog).toHaveBeenCalledTimes(1);
+    expect(useApp.getState().openOrder).toEqual(['a', 'b']);
+    expect(api.disconnect).not.toHaveBeenCalled();
+  });
+
+  it('disconnectAll leaves open a connection opened while it was asking', async () => {
+    await useApp.getState().connect('a');
+    useApp.getState().openTable('a', 'orders');
+    useApp.getState().setDirty('a', useApp.getState().workspaces.a.tabs[0].id, 1);
+    let answer: (yes: boolean) => void = () => undefined;
+    vi.mocked(confirmDialog).mockImplementationOnce(() => new Promise((r) => (answer = r)));
+    const closing = useApp.getState().disconnectAll();
+    await useApp.getState().connect('b');
+    answer(true);
+    await closing;
+    const s = useApp.getState();
+    expect(s.openOrder).toEqual(['b']);
+    expect(s.activeConnectionId).toBe('b');
+    expect(Object.keys(s.workspaces)).toEqual(['b']);
+  });
+
   it('a double-click connects once and switching closes the palette', async () => {
     const first = useApp.getState().connect('a');
     const second = useApp.getState().connect('a');

@@ -119,6 +119,8 @@ export interface AppState {
   switchTo: (id: string) => void;
   showLauncher: (open: boolean) => void;
   disconnect: (id: string) => Promise<void>;
+  /** Closes every open connection, asking once if any has unsaved changes (cancel keeps them all open). */
+  disconnectAll: () => Promise<void>;
   /** Disconnects first when open; false when the user kept it open (unsaved changes). Throws on backend errors. */
   deleteConnection: (id: string) => Promise<boolean>;
   selectDatabase: (cid: string, db: string) => Promise<void>;
@@ -208,6 +210,9 @@ function writeJson(key: string, value: unknown) {
     /* storage not available */
   }
 }
+
+/** Whether a connection has unsaved edits in any of its tabs */
+export const isDirty = (w: Workspace | undefined) => !!w && Object.values(w.dirtyTabs).some((n) => n > 0);
 
 /** Key of per-database sidebar lists (pinned, recent) */
 export const tableKey = (cid: string, database: string | null) => `${cid}/${database ?? ''}`;
@@ -400,8 +405,7 @@ export const useApp = create<AppState>((set, get) => {
     disconnect: async (id) => {
       const w = get().workspaces[id];
       if (!w) return;
-      const dirty = Object.values(w.dirtyTabs).some((n) => n > 0);
-      if (dirty && !(await confirmDialog(`"${w.session.config.name}" has unsaved changes. Disconnect anyway?`))) return;
+      if (isDirty(w) && !(await confirmDialog(`"${w.session.config.name}" has unsaved changes. Disconnect anyway?`))) return;
       try {
         await api.disconnect(id);
       } catch {
@@ -414,6 +418,22 @@ export const useApp = create<AppState>((set, get) => {
       let activeConnectionId = get().activeConnectionId;
       if (activeConnectionId === id) activeConnectionId = openOrder[Math.min(idx, openOrder.length - 1)] ?? null;
       set({ workspaces, openOrder, activeConnectionId, launcherOpen: get().launcherOpen && openOrder.length > 0 });
+    },
+
+    disconnectAll: async () => {
+      const { openOrder: checked, workspaces } = get();
+      const dirty = checked.filter((id) => isDirty(workspaces[id]));
+      if (dirty.length) {
+        const names = dirty.map((id) => `"${workspaces[id].session.config.name}"`).join(', ');
+        const what = dirty.length === 1 ? `${names} has unsaved changes` : `${names} have unsaved changes`;
+        if (!(await confirmDialog(`${what}. Disconnect anyway?`))) return;
+      }
+      // only the connections checked above: one opened while the question was showing stays open
+      const closing = checked.filter((id) => get().workspaces[id]);
+      await Promise.all(closing.map((id) => api.disconnect(id).catch(() => undefined)));
+      const workspacesLeft = Object.fromEntries(Object.entries(get().workspaces).filter(([id]) => !closing.includes(id)));
+      const openOrder = get().openOrder.filter((id) => !closing.includes(id));
+      set({ workspaces: workspacesLeft, openOrder, activeConnectionId: openOrder[0] ?? null, launcherOpen: false });
     },
 
     deleteConnection: async (id) => {
