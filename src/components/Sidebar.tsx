@@ -147,7 +147,7 @@ function ItemsPane() {
         ) : session.config.engine === 'mysql' && !session.database ? (
           <div className="px-2 py-3 text-ink-3">Select a database above.</div>
         ) : query ? (
-          <Section title="Matches" count={matches.length}>
+          <Section title="Matches" count={matches.length} onRefresh={refreshObjects}>
             {matches.map((o) => (
               <Item key={o.name} o={o} />
             ))}
