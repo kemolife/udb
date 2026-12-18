@@ -1,10 +1,11 @@
 import { installCli } from '../lib/cliInstall';
 import { ArrowLeft, ChevronRight, Database, FolderInput, FolderPlus, Loader2, MoreHorizontal, Pencil, Plus, Search, ShieldAlert, Trash2, Terminal } from 'lucide-react';
 import { tlsWarning } from '../lib/tls';
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import AppearanceSwitches from './Appearance';
 import { useDismiss } from '../lib/useDismiss';
+import { opensUp } from '../lib/menuPlacement';
 import { confirmDialog } from '../lib/api';
 import { ENV_ORDER, groupByProject, projectBadge, projectColor, relativeTime, withEmptyProjects, type ProjectInfo } from '../lib/projects';
 import type { ConnectionConfig } from '../lib/types';
@@ -277,6 +278,13 @@ function ProjectCard({
   const menuRef = useRef<HTMLDivElement>(null);
   const closeMenu = useCallback(() => setMenu(null), []);
   useDismiss(menuRef, closeMenu, !!menu);
+  // the project menu opens above its button when the list has no room for it below (decided before it is painted)
+  const [menuUp, setMenuUp] = useState(false);
+  useLayoutEffect(() => {
+    const el = menuRef.current;
+    if (menu !== '__project' || !el) return setMenuUp(false);
+    setMenuUp(opensUp(el));
+  }, [menu]);
   const [over, setOver] = useState(false);
   const sorted = [...items].sort((a, b) => (ENV_ORDER[a.environment] ?? 9) - (ENV_ORDER[b.environment] ?? 9) || a.name.localeCompare(b.name));
   const counts = new Map<string, number>();
@@ -307,7 +315,9 @@ function ProjectCard({
 
   return (
     <section
-      className={cx('overflow-hidden rounded-xl border bg-surface transition-shadow', over ? 'border-accent shadow-[0_0_0_3px_var(--accent-soft)]' : 'border-line')}
+      // no overflow-hidden: it cut off the project menu. The header and the last row round their own corners;
+      // the card with the open menu goes above the cards after it.
+      className={cx('relative rounded-xl border bg-surface transition-shadow', menu === '__project' && 'z-20', over ? 'border-accent shadow-[0_0_0_3px_var(--accent-soft)]' : 'border-line')}
       data-testid="project-group"
       onDragOver={(e) => {
         if (!e.dataTransfer.types.includes('application/x-rowline-connection')) return;
@@ -321,7 +331,7 @@ function ProjectCard({
         if (id && !items.some((c) => c.id === id)) onDropConnection(id);
       }}
     >
-      <div className={cx('flex cursor-default items-center gap-3 bg-surface-2/50 px-4 py-2.5 hover:bg-surface-2', open && 'border-b border-line')} onClick={onToggle} data-testid="project-header">
+      <div className={cx('flex cursor-default items-center gap-3 rounded-t-xl bg-surface-2/50 px-4 py-2.5 hover:bg-surface-2', open ? 'border-b border-line' : 'rounded-b-xl')} onClick={onToggle} data-testid="project-header">
         <ChevronRight size={13} className={cx('shrink-0 text-ink-3 transition-transform', open && 'rotate-90')} />
         {name && color ? (
           <span
@@ -386,8 +396,9 @@ function ProjectCard({
             {menu === '__project' && (
               <div
                 ref={menuRef}
-                className="fade-in absolute right-0 top-8 z-20 w-52 rounded-lg border border-line-strong bg-surface-2 p-1 text-[12.5px] shadow-[var(--shadow)]"
+                className={cx('fade-in absolute right-0 z-20 w-52 rounded-lg border border-line-strong bg-surface-2 p-1 text-[12.5px] shadow-[var(--shadow)]', menuUp ? 'bottom-8' : 'top-8')}
                 onClick={(e) => e.stopPropagation()}
+                data-testid="project-menu"
               >
                 {auto && (
                   <button
@@ -456,7 +467,7 @@ function ProjectCard({
                 }}
                 data-testid="connection-card"
                 className={cx(
-                  'group relative grid cursor-default grid-cols-[32px_minmax(0,1fr)_auto_auto] items-center gap-3.5 py-3 pl-11 pr-4 hover:bg-surface-2/50',
+                  'group relative grid cursor-default grid-cols-[32px_minmax(0,1fr)_auto_auto] items-center gap-3.5 py-3 pl-11 pr-4 last:rounded-b-xl hover:bg-surface-2/50',
                   i > 0 && 'border-t border-line',
                   connecting === c.id && 'opacity-70',
                 )}
