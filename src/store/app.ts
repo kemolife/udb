@@ -3,11 +3,12 @@ import { api, confirmDialog } from '../lib/api';
 import type { FilterRule } from '../lib/filters';
 import { useMemo } from 'react';
 import { addKnownProjects, allProjectNames, effectiveProjects, insertGrouped, sameProject, uniqueProjects, type ProjectInfo } from '../lib/projects';
+import { isColorStyle, type ColorStyle } from '../lib/colorStyles';
 import type { ConnectionConfig, ConnectionInput, DbObject, ObjectKind, ServerInfo, SortSpec } from '../lib/types';
 
 export type ThemeMode = 'system' | 'light' | 'dark';
 /** color style, independent of light/dark: blue (default) or warm (beige and terracotta) */
-export type ColorStyle = 'blue' | 'warm';
+export type { ColorStyle } from '../lib/colorStyles';
 
 export interface TableTab {
   id: string;
@@ -172,7 +173,8 @@ const newTabId = () => `tab-${++tabId}`;
 
 const readColorStyle = (): ColorStyle => {
   try {
-    return localStorage.getItem('rowline.style') === 'warm' ? 'warm' : 'blue';
+    const saved = localStorage.getItem('rowline.style');
+    return isColorStyle(saved) ? saved : 'blue';
   } catch {
     return 'blue';
   }
@@ -678,10 +680,10 @@ export function needsReconnect(a: ConnectionConfig, b: ConnectionConfig): boolea
 }
 
 /** Sets the light/dark colors on the page (CSS variables follow `data-theme`; "system" follows macOS). */
-/** data-style on <html>: 'warm' switches the CSS colors (see styles.css); blue needs no attribute */
+/** data-style on <html>: every style but blue switches the CSS colors (see styles.css); blue needs no attribute */
 export function applyColorStyle(style: ColorStyle) {
   if (typeof document === 'undefined') return;
-  if (style === 'warm') document.documentElement.setAttribute('data-style', 'warm');
+  if (style !== 'blue') document.documentElement.setAttribute('data-style', style);
   else document.documentElement.removeAttribute('data-style');
 }
 
