@@ -22,6 +22,7 @@ vi.mock('../lib/api', () => ({
 
 import { api, confirmDialog } from '../lib/api';
 import type { ConnectionConfig } from '../lib/types';
+import { COLOR_STYLES } from '../lib/colorStyles';
 import { activeWorkspace, needsReconnect, useApp } from './app';
 
 const conn = (id: string, engine: 'mysql' | 'sqlite' = 'mysql') => ({ id, name: id, engine, environment: 'dev' as const });
@@ -349,6 +350,16 @@ describe('color style', () => {
     useApp.getState().setColorStyle('blue');
     expect(document.documentElement.hasAttribute('data-style')).toBe(false);
     expect(useApp.getState().colorStyle).toBe('blue');
+  });
+
+  it('switches to every style in the list and back', () => {
+    for (const { value } of COLOR_STYLES.filter((s) => s.value !== 'blue')) {
+      useApp.getState().setColorStyle(value);
+      expect(document.documentElement.getAttribute('data-style')).toBe(value);
+      expect(localStorage.getItem('rowline.style')).toBe(value);
+    }
+    useApp.getState().setColorStyle('blue');
+    expect(document.documentElement.hasAttribute('data-style')).toBe(false);
   });
 });
 

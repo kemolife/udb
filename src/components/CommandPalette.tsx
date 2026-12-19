@@ -1,5 +1,6 @@
 import { installCli } from '../lib/cliInstall';
 import { Bookmark, Code2, Columns3, Database, Eye, LogOut, Moon, Palette, PanelLeft, RefreshCw, Search, Sun, SunMoon, Table2, Terminal } from 'lucide-react';
+import { COLOR_STYLES } from '../lib/colorStyles';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { api } from '../lib/api';
@@ -88,8 +89,14 @@ export default function CommandPalette() {
       { id: 'a:light', label: 'Appearance: Light', hint: current(s.theme === 'light'), icon: <Sun size={14} />, run: () => s.setTheme('light'), group: 'Settings' },
       { id: 'a:dark', label: 'Appearance: Dark', hint: current(s.theme === 'dark'), icon: <Moon size={14} />, run: () => s.setTheme('dark'), group: 'Settings' },
       { id: 'a:system', label: 'Appearance: System', hint: current(s.theme === 'system'), icon: <SunMoon size={14} />, run: () => s.setTheme('system'), group: 'Settings' },
-      { id: 'a:blue', label: 'Style: Blue', hint: current(s.colorStyle === 'blue'), icon: <Palette size={14} />, run: () => s.setColorStyle('blue'), group: 'Settings' },
-      { id: 'a:warm', label: 'Style: Warm (beige and terracotta)', hint: current(s.colorStyle === 'warm'), icon: <Palette size={14} />, run: () => s.setColorStyle('warm'), group: 'Settings' },
+      ...COLOR_STYLES.map((st) => ({
+        id: `a:${st.value}`,
+        label: `Style: ${st.label} (${st.hint})`,
+        hint: current(s.colorStyle === st.value),
+        icon: <Palette size={14} />,
+        run: () => s.setColorStyle(st.value),
+        group: 'Settings',
+      })),
       { id: 'a:cli', label: 'Install the udb command (read-only queries for agents)', icon: <Terminal size={14} />, run: installCli, group: 'Settings' },
       ...session.databases
         .filter((d) => d !== session.database && session.config.engine === 'mysql')
