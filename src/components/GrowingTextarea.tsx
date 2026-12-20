@@ -2,11 +2,17 @@ import { useLayoutEffect, useRef, type TextareaHTMLAttributes } from 'react';
 import { cx } from '../lib/ui';
 
 const LINE = 18;
-/** py-1 + the 1px border, top and bottom */
-const CHROME = 2 * 4 + 2 * 1;
 
-/** Height in px for `lines` lines of text, padding and border included */
-export const linesHeight = (lines: number) => lines * LINE + CHROME;
+/** Height in px for `lines` lines of text, plus `chrome`: the padding and border, top and bottom */
+export const linesHeight = (lines: number, chrome: number) => lines * LINE + chrome;
+
+/** Padding and border of `el`, top and bottom, in px, and the border alone (which scrollHeight leaves out) */
+function chromeOf(el: HTMLElement): { chrome: number; border: number } {
+  const cs = getComputedStyle(el);
+  const px = (v: string) => parseFloat(v) || 0;
+  const border = px(cs.borderTopWidth) + px(cs.borderBottomWidth);
+  return { chrome: px(cs.paddingTop) + px(cs.paddingBottom) + border, border };
+}
 
 /** Height that fits `content` (the text's scrollHeight) between `min` and `max` px */
 export function fitHeight(content: number, min: number, max: number): number {
@@ -46,7 +52,8 @@ export default function GrowingTextarea({ value, minLines = 2, maxLines = 12, sc
     const box = scroller;
     const top = box?.scrollTop;
     el.style.height = 'auto';
-    const h = fitHeight(el.scrollHeight + 2, linesHeight(minLines), box ? box.clientHeight - MARGIN : linesHeight(maxLines));
+    const { chrome, border } = chromeOf(el);
+    const h = fitHeight(el.scrollHeight + border, linesHeight(minLines, chrome), box ? box.clientHeight - MARGIN : linesHeight(maxLines, chrome));
     el.style.height = `${h}px`;
     if (box && top !== undefined) box.scrollTop = top;
     auto.current = h;

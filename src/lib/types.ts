@@ -114,7 +114,7 @@ export interface QueryResult {
   /** the statement failed: a script keeps the results before it and stops here */
   error?: string;
   /** cells holding only a `0x…` preview of binary data, as [row, column]: never written back as text.
-   * Temporary: previews are to be marked in the cell value itself, so don't build on this list. */
+   * Temporary: previews are to be marked in the cell value itself, so don't build on this list (kemolife/udb#9). */
   previews?: [number, number][];
 }
 

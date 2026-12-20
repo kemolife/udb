@@ -27,7 +27,7 @@ it('after a window resize it still grows to the scroller it got a render late', 
   const el = host.querySelector('textarea')!;
   Object.defineProperty(el, 'scrollHeight', { get: () => 2000 });
   render(null);
-  expect(el.style.height).toBe(`${linesHeight(12)}px`);
+  expect(el.style.height).toBe(`${linesHeight(12, 0)}px`)  // jsdom computes no padding or border;
 
   render(scroller);
   expect(el.style.height).toBe('488px');

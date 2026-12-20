@@ -234,6 +234,12 @@ export default function DataTab({ tab, active }: { tab: TableTab; active: boolea
     },
     [loadedCount, rowKey, changes],
   );
+  /** Whether a row's values can be changed: the table is editable and the row isn't marked for deletion */
+  const canEditRow = (row: number) => editable && getRowState(row) !== 'deleted';
+  /** Why a row can't be edited, for the value editor; undefined when it can */
+  const rowReadOnlyReason = (row: number) =>
+    canEditRow(row) ? undefined
+    : (readOnlyReason ?? (editable ? 'Read-only · row marked for deletion' : 'Read-only · loading the table structure'));
 
   const isCellEdited = useCallback(
     (row: number, col: number) => {
@@ -694,7 +700,7 @@ export default function DataTab({ tab, active }: { tab: TableTab; active: boolea
           column={columns[cellMenu.col].name}
           value={getValue(cellMenu.row, cellMenu.col)}
           row={Object.fromEntries(columns.map((c, i) => [c.name, getValue(cellMenu.row, i)]))}
-          editable={editable && getRowState(cellMenu.row) !== 'deleted'}
+          editable={canEditRow(cellMenu.row)}
           foreignKey={meta?.[cellMenu.col]?.foreignKey ?? null}
           onFilter={(rule) => {
             if (filterMode === 'sql') updateTab(tab.id, { filterMode: 'chips' });
@@ -714,14 +720,13 @@ export default function DataTab({ tab, active }: { tab: TableTab; active: boolea
 
       {editorCell && columns[editorCell.col] && (() => {
         const value = getValue(editorCell.row, editorCell.col);
-        const deleted = getRowState(editorCell.row) === 'deleted';
         return (
           <ValueEditor
             name={columns[editorCell.col].name}
             type={fields[editorCell.col].type}
             value={value === null || isSqlExpr(value) ? '' : String(value)}
-            readOnly={!editable || deleted}
-            readOnlyReason={readOnlyReason ?? (deleted ? 'Read-only · row marked for deletion' : undefined)}
+            readOnly={!canEditRow(editorCell.row)}
+            readOnlyReason={rowReadOnlyReason(editorCell.row)}
             onApply={(text) => editCell(editorCell.row, editorCell.col, text)}
             onClose={() => setEditorCell(null)}
           />

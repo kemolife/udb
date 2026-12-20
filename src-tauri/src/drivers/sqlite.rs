@@ -394,25 +394,26 @@ fn run_query(c: &Connection, sql: &str, params: &[rusqlite::types::Value], max_r
         }
         let mut out = Vec::with_capacity(column_count);
         for i in 0..column_count {
-            let v = r.get_ref(i)?;
-            // any column can hold a blob in SQLite, whatever its declared type
-            if matches!(v, ValueRef::Blob(_)) {
+            let (value, preview) = sqlite_to_json(r.get_ref(i)?);
+            if preview {
                 previews.push([rows_out.len(), i]);
             }
-            out.push(sqlite_to_json(v));
+            out.push(value);
         }
         rows_out.push(out);
     }
     Ok(QueryResult { columns, rows: rows_out, affected_rows: None, elapsed_ms: start.elapsed().as_millis() as u64, truncated, previews, ..Default::default() })
 }
 
-pub(crate) fn sqlite_to_json(v: ValueRef) -> Value {
+/// The value as JSON. The flag is true when it's only a `0x…` preview of a blob, not its content:
+/// any column can hold a blob in SQLite, whatever its declared type.
+pub(crate) fn sqlite_to_json(v: ValueRef) -> (Value, bool) {
     match v {
-        ValueRef::Null => Value::Null,
-        ValueRef::Integer(i) => Value::from(i),
-        ValueRef::Real(f) => serde_json::Number::from_f64(f).map(Value::Number).unwrap_or(Value::String(f.to_string())),
-        ValueRef::Text(t) => Value::String(String::from_utf8_lossy(t).to_string()),
-        ValueRef::Blob(b) => Value::String(blob_preview(b)),
+        ValueRef::Null => (Value::Null, false),
+        ValueRef::Integer(i) => (Value::from(i), false),
+        ValueRef::Real(f) => (serde_json::Number::from_f64(f).map(Value::Number).unwrap_or(Value::String(f.to_string())), false),
+        ValueRef::Text(t) => (Value::String(String::from_utf8_lossy(t).to_string()), false),
+        ValueRef::Blob(b) => (Value::String(blob_preview(b)), true),
     }
 }
 

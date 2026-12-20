@@ -2,6 +2,7 @@ import { GridCellKind, type ProvideEditorComponent, type TextCell } from '@glide
 import { useMemo } from 'react';
 import EnumList, { currentIndex, enumItems } from './EnumList';
 import type { SpecialValue } from '../lib/fieldValues';
+import type { TextCellEdit } from '../lib/cellEdit';
 
 /** A text cell of an ENUM column: carries the values to pick from */
 export type EnumTextCell = TextCell & {
@@ -10,8 +11,7 @@ export type EnumTextCell = TextCell & {
   enumSpecials?: SpecialValue[];
   /** the cell holds NULL or DEFAULT now (its `data` is then empty) */
   enumCurrent?: SpecialValue | null;
-  /** set by the editor when NULL or DEFAULT was picked */
-  enumPicked?: SpecialValue;
+  enumPicked?: TextCellEdit['enumPicked'];
 };
 
 /** Grid editor for ENUM cells: the shared EnumList, drawn at the cell (the grid's own editor box stays empty). */
@@ -27,7 +27,7 @@ export const EnumCellEditor: ProvideEditorComponent<EnumTextCell> = ({ value, in
       testId="enum-cell-editor"
       onPick={(it, movement) => {
         const data = it.value ?? '';
-        onFinishedEditing({ ...value, kind: GridCellKind.Text, data, displayData: data, enumPicked: it.special }, movement);
+        onFinishedEditing({ ...value, kind: GridCellKind.Text, data, displayData: data, enumPicked: it.special ?? 'value' }, movement);
       }}
     />
   );

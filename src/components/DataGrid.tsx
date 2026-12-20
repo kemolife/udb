@@ -19,6 +19,7 @@ import { isSqlExpr, type Cell, type ResultColumn, type SortSpec } from '../lib/t
 import { cellStats, formatCell, formatNumber, withAlpha } from '../lib/ui';
 import { useSystemDark } from '../lib/useIsDark';
 import { useApp } from '../store/app';
+import { textCellEdit } from '../lib/cellEdit';
 import { EnumCellEditor, type EnumTextCell } from './EnumCellEditor';
 import type { SpecialValue } from '../lib/fieldValues';
 
@@ -459,20 +460,8 @@ const DataGrid = forwardRef<DataGridHandle, DataGridProps>(function DataGrid(pro
         return;
       }
       if (newValue.kind !== GridCellKind.Text) return;
-      const old = getValue(row, col);
-      // NULL / DEFAULT picked from an ENUM list
-      const picked = (newValue as EnumTextCell).enumPicked;
-      if (picked === 'null') {
-        if (old !== null) onEdit?.(row, col, null);
-        return;
-      }
-      if (picked === 'default') {
-        if (!(isSqlExpr(old) && old.$expr.toUpperCase() === 'DEFAULT')) onEdit?.(row, col, { $expr: 'DEFAULT' });
-        return;
-      }
-      // opening the editor on NULL / DEFAULT and leaving it empty keeps the value
-      if (newValue.data === '' && (old === null || isSqlExpr(old))) return;
-      onEdit?.(row, col, newValue.data);
+      const edit = textCellEdit(newValue as EnumTextCell, getValue(row, col));
+      if (edit) onEdit?.(row, col, edit.value);
     },
     [onEdit, getValue],
   );

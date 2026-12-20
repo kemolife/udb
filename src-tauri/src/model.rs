@@ -238,7 +238,7 @@ pub struct QueryResult {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
     /// Cells holding only a `0x…` preview of binary data, as [row, column]: never written back as text.
-    /// Temporary: the plan is to mark previews in the cell value itself (like `{ $expr }`), so don't build on this list.
+    /// Temporary: the plan is to mark previews in the cell value itself (like `{ $expr }`), so don't build on this list: https://github.com/kemolife/udb/issues/9
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub previews: Vec<[usize; 2]>,
 }
