@@ -46,6 +46,16 @@ export function prettyJson(text: string): string | null {
   }
 }
 
+/** Columns whose values reach the app as a `0x…` preview, not their content: never edited as text. */
+export function isBinaryType(type: string): boolean {
+  return /^\s*((tiny|medium|long)?blob|(var)?binary|bit\b|geometry|point|linestring|polygon|multi(point|linestring|polygon)|geometrycollection)/i.test(type);
+}
+
+/** How the value editor shows a value: JSON for JSON columns and text holding a JSON object or array. */
+export function editorMode(type: string, text: string): 'json' | 'text' {
+  return /^\s*json\b/i.test(type) || prettyJson(text) !== null ? 'json' : 'text';
+}
+
 /** The menu entries a field offers, in display order. */
 export function valueOptions(field: FieldInfo, engine: Engine, isNewRow: boolean, value: Cell): ValueOption[] {
   const out: ValueOption[] = [];

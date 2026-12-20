@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isTextLike, nowKeyword, prettyJson, valueOptions, type FieldInfo } from './fieldValues';
+import { editorMode, isBinaryType, isTextLike, nowKeyword, prettyJson, valueOptions, type FieldInfo } from './fieldValues';
 
 const field = (type: string, extra: Partial<FieldInfo> = {}): FieldInfo => ({ type, nullable: true, primaryKey: false, autoIncrement: false, defaultValue: null, ...extra });
 const kinds = (opts: { kind: string }[]) => opts.map((o) => o.kind);
@@ -41,5 +41,20 @@ describe('field value menu', () => {
   it('SQLite offers DEFAULT only for new rows', () => {
     expect(kinds(valueOptions(field('TEXT', { defaultValue: "'x'" }), 'sqlite', false, 'y'))).not.toContain('default');
     expect(kinds(valueOptions(field('TEXT', { defaultValue: "'x'" }), 'sqlite', true, 'y'))).toContain('default');
+  });
+});
+
+describe('value editor', () => {
+  it('isBinaryType: blobs, binary, bit and spatial types; not text', () => {
+    for (const t of ['blob', 'LONGBLOB', 'varbinary(16)', 'binary(16)', 'bit(1)', 'geometry', 'point', 'multipolygon']) expect(isBinaryType(t)).toBe(true);
+    for (const t of ['text', 'varchar(255)', 'json', 'bigint', 'enum(\'a\')']) expect(isBinaryType(t)).toBe(false);
+  });
+
+  it('editorMode: JSON columns, and text holding a JSON object or array', () => {
+    expect(editorMode('json', '')).toBe('json');
+    expect(editorMode('longtext', ' {"a": 1}')).toBe('json');
+    expect(editorMode('text', '[1, 2]')).toBe('json');
+    expect(editorMode('text', '42')).toBe('text');
+    expect(editorMode('varchar(255)', '{not json')).toBe('text');
   });
 });

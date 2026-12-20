@@ -94,3 +94,45 @@ it('the ✕ in Find field clears the search; so does Escape', () => {
   expect(document.querySelector('[data-testid="enum-field"]')).not.toBeNull();
   act(() => root.unmount());
 });
+
+it('text fields open in the value editor; Apply changes the field; binary fields have no editor', () => {
+  const col = (name: string, dataType: string) => ({ name, dataType, nullable: true, defaultValue: null, primaryKey: false, autoIncrement: false, comment: null });
+  const onChange = vi.fn();
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const values: Cell[] = ['{"a":1}', '0xCAFE'];
+  act(() =>
+    root.render(
+      <RowPanel
+        columns={[
+          { name: 'payload', typeName: 'json' },
+          { name: 'hash', typeName: 'blob' },
+        ]}
+        structure={{ ...structure, columns: [col('payload', 'json'), col('hash', 'blob')] }}
+        row={0}
+        selectedCount={1}
+        getValue={(_, c) => values[c]}
+        rowState={null}
+        editable
+        engine="mysql"
+        onChange={onChange}
+        isEdited={() => false}
+        rowLabel="id 1"
+        pending={0}
+        onSave={() => {}}
+        onDiscard={() => {}}
+      />,
+    ),
+  );
+  const expand = host.querySelectorAll<HTMLButtonElement>('[data-testid="field-expand"]');
+  expect([...expand].map((b) => b.getAttribute('aria-label'))).toEqual(['Open payload in editor']);
+  act(() => expand[0].click());
+  const editor = () => document.querySelector('[data-testid="value-editor"]');
+  expect(editor()).not.toBeNull();
+  act(() => document.querySelector<HTMLButtonElement>('[data-testid="value-format"]')!.click());
+  act(() => document.querySelector<HTMLButtonElement>('[data-testid="value-apply"]')!.click());
+  expect(onChange).toHaveBeenCalledWith(0, '{\n  "a": 1\n}');
+  expect(editor()).toBeNull();
+  act(() => root.unmount());
+});
