@@ -5,6 +5,7 @@ import {
   type DrawCellCallback,
   type DrawHeaderCallback,
   type EditableGridCell,
+  type EditListItem,
   type GridCell,
   type GridColumn,
   type DataEditorRef,
@@ -453,32 +454,31 @@ const DataGrid = forwardRef<DataGridHandle, DataGridProps>(function DataGrid(pro
     return cellStats(values);
   }, [selection, getValue]);
 
-  // a paste edits each cell on its own: its refused values make one message, after the last cell
-  const rejected = useRef<string[]>([]);
-  const rejectedLater = useCallback(
-    (message: string) => {
-      if (rejected.current.push(message) > 1) return;
-      queueMicrotask(() => {
-        const all = rejected.current;
-        rejected.current = [];
-        toast(all.length === 1 ? `Not pasted: ${all[0]}` : `Not pasted: ${all.length} values aren't in the column's list`, 'error');
-      });
-    },
-    [toast],
-  );
-
-  const onCellEdited = useCallback(
-    ([col, row]: Item, newValue: EditableGridCell) => {
+  /** Writes one edited cell; the reason when the edit is refused */
+  const editCell = useCallback(
+    ([col, row]: Item, newValue: EditableGridCell): string | null => {
       if (newValue.kind === GridCellKind.Boolean) {
         onEdit?.(row, col, newValue.data ? '1' : '0');
-        return;
+        return null;
       }
-      if (newValue.kind !== GridCellKind.Text) return;
+      if (newValue.kind !== GridCellKind.Text) return null;
       const edit = textCellEdit(newValue as EnumTextCell, getValue(row, col));
-      if (edit && 'rejected' in edit) rejectedLater(edit.rejected);
-      else if (edit) onEdit?.(row, col, edit.value);
+      if (edit && 'rejected' in edit) return edit.rejected;
+      if (edit) onEdit?.(row, col, edit.value);
+      return null;
     },
-    [onEdit, getValue, rejectedLater],
+    [onEdit, getValue],
+  );
+
+  // every edit comes here as one batch (a paste, a delete, or the one cell an editor closed on): one message for its refusals
+  const onCellsEdited = useCallback(
+    (edits: readonly EditListItem[]) => {
+      const refused = edits.map((e) => editCell(e.location, e.value)).filter((m): m is string => m !== null);
+      if (refused.length === 1) toast(`Not changed: ${refused[0]}`, 'error');
+      else if (refused.length) toast(`Not changed: ${refused.length} values were refused (${refused[0]})`, 'error');
+      return true;
+    },
+    [editCell, toast],
   );
 
   // ENUM cells edit with a list of their values instead of a text box
@@ -515,7 +515,7 @@ const DataGrid = forwardRef<DataGridHandle, DataGridProps>(function DataGrid(pro
         getRowThemeOverride={getRowThemeOverride}
         drawCell={drawCell}
         drawHeader={meta ? drawHeader : undefined}
-        onCellEdited={editable ? onCellEdited : undefined}
+        onCellsEdited={editable ? onCellsEdited : undefined}
         provideEditor={provideEditor}
         gridSelection={selection}
         onGridSelectionChange={onSelectionChange}

@@ -7,11 +7,15 @@ import GrowingTextarea, { linesHeight } from './GrowingTextarea';
 
 afterEach(() => vi.unstubAllGlobals());
 
-it('after a window resize it still grows to the scroller it got a render late', () => {
+it('grows to the scroller it got a render late, and refits when the scroller changes height', () => {
+  const observed = new Map<Element, () => void>();
   vi.stubGlobal(
     'ResizeObserver',
     class {
-      observe() {}
+      constructor(private cb: () => void) {}
+      observe(el: Element) {
+        observed.set(el, this.cb);
+      }
       disconnect() {}
     },
   );
@@ -27,13 +31,14 @@ it('after a window resize it still grows to the scroller it got a render late', 
   const el = host.querySelector('textarea')!;
   Object.defineProperty(el, 'scrollHeight', { get: () => 2000 });
   render(null);
-  expect(el.style.height).toBe(`${linesHeight(12, 0)}px`)  // jsdom computes no padding or border;
+  expect(el.style.height).toBe(`${linesHeight(12, 0)}px`); // jsdom computes no padding or border
 
   render(scroller);
   expect(el.style.height).toBe('488px');
 
+  // e.g. the find bar opening above the fields: no window resize
   boxHeight = 400;
-  act(() => window.dispatchEvent(new Event('resize')));
+  act(() => observed.get(scroller)!());
   expect(el.style.height).toBe('388px');
   act(() => root.unmount());
 });

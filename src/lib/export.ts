@@ -42,6 +42,25 @@ export function toMarkdown(columns: ResultColumn[], rows: Cell[][]): string {
   return [head, sep, ...rows.map((r) => `| ${r.map(f).join(' | ')} |`)].join('\n') + '\n';
 }
 
+/** A cell in an INSERT. Binary data: a hex literal (both engines read it as bytes) when the preview holds every
+ * byte, else NULL with a comment, since only the first bytes are loaded (see `cutShortBinary`). */
+function sqlValue(engine: Engine, v: Cell): string {
+  if (!isPreview(v)) return cellLiteral(engine, v);
+  return v.complete ? `X'${v.$preview.slice(2)}'` : `NULL /* binary value too long to export: ${v.$preview} */`;
+}
+
+/** How many binary values an SQL export writes as NULL: their preview is cut short, so the bytes aren't loaded */
+export function cutShortBinary(format: ExportFormat, rows: Cell[][]): number {
+  if (format !== 'sql') return 0;
+  return rows.reduce((n, r) => n + r.filter((v) => isPreview(v) && !v.complete).length, 0);
+}
+
+/** The warning to show after an SQL export that wrote binary values as NULL; null when there are none */
+export function cutShortWarning(format: ExportFormat, rows: Cell[][]): string | null {
+  const n = cutShortBinary(format, rows);
+  return n ? `${n} binary value${n === 1 ? ' was' : 's were'} too long to export and ${n === 1 ? 'is' : 'are'} written as NULL` : null;
+}
+
 /** One INSERT per 100 rows */
 export function toSqlInsert(columns: ResultColumn[], rows: Cell[][], table: string, engine: Engine): string {
   if (!rows.length) return '';
@@ -50,7 +69,7 @@ export function toSqlInsert(columns: ResultColumn[], rows: Cell[][], table: stri
   for (let i = 0; i < rows.length; i += 100) {
     const values = rows
       .slice(i, i + 100)
-      .map((r) => `  (${r.map((v) => cellLiteral(engine, v)).join(', ')})`)
+      .map((r) => `  (${r.map((v) => sqlValue(engine, v)).join(', ')})`)
       .join(',\n');
     out.push(`INSERT INTO ${quoteIdent(engine, table)} (${cols}) VALUES\n${values};`);
   }
@@ -126,6 +145,8 @@ export async function exportRows(
       const format = EXPORT_FORMATS.find((f) => f.ext === ext)?.format ?? first.format;
       await api.writeTextFile(path, formatRows(format, columns, rows, table, engine));
       toast(`Exported ${rows.length} rows to ${path.split('/').pop()}`, 'success');
+      const warning = cutShortWarning(format, rows);
+      if (warning) toast(warning, 'error');
     } else {
       const format = opts.format ?? 'csv';
       const ext = EXPORT_FORMATS.find((f) => f.format === format)!.ext;
@@ -135,6 +156,8 @@ export async function exportRows(
       a.download = `${name}.${ext}`;
       a.click();
       URL.revokeObjectURL(a.href);
+      const warning = cutShortWarning(format, rows);
+      if (warning) toast(warning, 'error');
     }
   } catch (e) {
     toast((e as Error).message, 'error');

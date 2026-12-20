@@ -1,7 +1,7 @@
 import { AlertTriangle, Check, ChevronDown, ChevronLeft, ChevronRight, Copy, Download, History as HistoryIcon, Loader2, Sparkles } from 'lucide-react';
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { explainSqlError } from '../lib/sqlAssist';
-import { EXPORT_FORMATS, exportRows, forClaude, formatRows, guessTable, type ExportFormat } from '../lib/export';
+import { EXPORT_FORMATS, cutShortWarning, exportRows, forClaude, formatRows, guessTable, type ExportFormat } from '../lib/export';
 import type { Engine, QueryResult } from '../lib/types';
 import { cx, formatCount } from '../lib/ui';
 import { useDismiss } from '../lib/useDismiss';
@@ -191,7 +191,11 @@ export default function ResultPanel({
                   </button>
                   <div className="my-1 h-px bg-line" />
                   {EXPORT_FORMATS.map((f) => (
-                    <button key={f.format} className={item} onClick={() => copy(f.label, formatRows(f.format, result.columns, result.rows, table, engine))}>
+                    <button key={f.format} className={item} onClick={() => {
+                      void copy(f.label, formatRows(f.format, result.columns, result.rows, table, engine));
+                      const warning = cutShortWarning(f.format, result.rows);
+                      if (warning) toast(warning, 'error');
+                    }}>
                       {f.label}
                     </button>
                   ))}

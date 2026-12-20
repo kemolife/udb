@@ -36,7 +36,7 @@ type Props = Omit<TextareaHTMLAttributes<HTMLTextAreaElement>, 'rows' | 'style'>
 
 /**
  * A textarea as tall as its wrapped text (from `minLines` to `maxLines`, or the height of its `scroller`, then it scrolls).
- * Grows and shrinks while typing and when its width or the window changes. Dragging its corner sets the
+ * Grows and shrinks while typing and when its width or its scroller's height changes. Dragging its corner sets the
  * height by hand: from then on it keeps that height.
  */
 export default function GrowingTextarea({ value, minLines = 2, maxLines = 12, scroller, className, ...rest }: Props) {
@@ -76,20 +76,26 @@ export default function GrowingTextarea({ value, minLines = 2, maxLines = 12, sc
     const el = ref.current;
     if (!el || typeof ResizeObserver === 'undefined') return;
     let width = el.offsetWidth;
-    const fit = () => fitRef.current();
     const ro = new ResizeObserver(() => {
       if (auto.current !== null && Math.abs(el.offsetHeight - auto.current) > 1) handSized.current = true;
-      else if (el.offsetWidth !== width) fit();
+      else if (el.offsetWidth !== width) fitRef.current();
       width = el.offsetWidth;
     });
     ro.observe(el);
-    // the window height can change the most it may grow to
-    window.addEventListener('resize', fit);
-    return () => {
-      ro.disconnect();
-      window.removeEventListener('resize', fit);
-    };
+    return () => ro.disconnect();
   }, []);
+
+  // the scroller's height is the most it may grow to: refit when that changes (window resize, a bar opening above it)
+  useLayoutEffect(() => {
+    if (!scroller || typeof ResizeObserver === 'undefined') return;
+    let height = scroller.clientHeight;
+    const ro = new ResizeObserver(() => {
+      if (scroller.clientHeight !== height) fitRef.current();
+      height = scroller.clientHeight;
+    });
+    ro.observe(scroller);
+    return () => ro.disconnect();
+  }, [scroller]);
 
   return <textarea ref={ref} rows={minLines} value={value} className={cx(className, 'resize-y py-1 leading-[18px]')} {...rest} />;
 }

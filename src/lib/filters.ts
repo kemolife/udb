@@ -1,4 +1,4 @@
-import { isPreview, isSqlExpr, type Cell, type Engine } from './types';
+import { isPreview, isSqlExpr, type BinaryPreview, type Cell, type Engine } from './types';
 
 /** Column filters of a table tab ("chips"), turned into the WHERE clause the backend runs. */
 
@@ -57,14 +57,12 @@ export function stringLiteral(engine: Engine, s: string): string {
   return `'${body}'`;
 }
 
-/** SQL literal for a cell value (filters built from cell values) */
-export function cellLiteral(engine: Engine, v: Cell): string {
+/** SQL literal for a cell value. Binary previews are left to the caller: they aren't a value to write as such. */
+export function cellLiteral(engine: Engine, v: Exclude<Cell, BinaryPreview>): string {
   if (v === null) return 'NULL';
   if (typeof v === 'number') return String(v);
   if (typeof v === 'boolean') return v ? '1' : '0';
   if (isSqlExpr(v)) return v.$expr;
-  // binary data: a hex literal (both engines read it as bytes) when the preview holds every byte, else no value at all
-  if (isPreview(v)) return v.complete ? `X'${v.$preview.slice(2)}'` : `NULL /* binary value too long to export: ${v.$preview} */`;
   return stringLiteral(engine, v);
 }
 

@@ -26,11 +26,15 @@ interface Props {
 export default function ValueEditor({ name, type, value, readOnly, readOnlyReason, onApply, onClose }: Props) {
   const isDark = useIsDark();
   const ref = useRef<ReactCodeMirrorRef>(null);
-  const [text, setText] = useState(value);
+  const [text, setTextState] = useState(value);
   const [mode, setMode] = useState(() => editorMode(type, value));
   const [wrap, setWrap] = useState(true);
   const [refused, setRefused] = useState<string | null>(null);
-  useEffect(() => setRefused(null), [text]);
+  /** a new text clears the reason the last Apply was refused */
+  const setText = useCallback((t: string) => {
+    setTextState(t);
+    setRefused(null);
+  }, []);
   const dirty = text !== value;
   const error = mode === 'json' ? jsonError(text) : null;
   const pretty = mode === 'json' ? prettyJson(text) : null;

@@ -1,7 +1,7 @@
 //! Converting MySQL values to JSON for the grid, and JSON back to MySQL parameters.
 
 use crate::drivers::sqlite::preview_value;
-use crate::error::{AppError, AppResult};
+use crate::model::Param;
 use mysql_async::consts::{ColumnFlags, ColumnType};
 use mysql_async::{Column, Value as MyValue};
 use serde_json::Value;
@@ -109,8 +109,12 @@ pub(super) fn mysql_to_json(v: &MyValue, col: &Column) -> Value {
     }
 }
 
-pub(super) fn json_to_mysql(v: &Value) -> AppResult<MyValue> {
-    Ok(match v {
+pub(super) fn param_to_mysql(p: &Param) -> MyValue {
+    let v = match p {
+        Param::Bytes(b) => return MyValue::Bytes(b.clone()),
+        Param::Value(v) => v,
+    };
+    match v {
         Value::Null => MyValue::NULL,
         Value::Bool(b) => MyValue::Int(*b as i64),
         Value::Number(n) => {
@@ -123,8 +127,7 @@ pub(super) fn json_to_mysql(v: &Value) -> AppResult<MyValue> {
             }
         }
         Value::String(s) => MyValue::Bytes(s.clone().into_bytes()),
-        Value::Array(_) => MyValue::Bytes(v.to_string().into_bytes()),
-        // a complete binary preview, as its bytes; anything else is refused, never written as JSON text
-        Value::Object(_) => MyValue::Bytes(crate::sqlgen::preview_bytes(v).ok_or_else(|| AppError::msg("Unsupported value: an object"))?),
-    })
+        // sqlgen never passes an object or array (see `sqlgen::param`)
+        Value::Array(_) | Value::Object(_) => unreachable!("sqlgen refuses objects and arrays"),
+    }
 }

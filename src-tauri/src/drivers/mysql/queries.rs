@@ -108,7 +108,7 @@ impl MysqlSession {
         let mut tx = c.start_transaction(Default::default()).await?;
         let mut total = 0u64;
         for st in &statements {
-            let params = st.params.iter().map(json_to_mysql).collect::<AppResult<Vec<MyValue>>>()?;
+            let params: Vec<MyValue> = st.params.iter().map(param_to_mysql).collect();
             tx.exec_drop(st.sql.as_str(), params).await?;
             total += tx.affected_rows();
         }

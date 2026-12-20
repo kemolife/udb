@@ -330,7 +330,7 @@ impl SqliteSession {
             let tx = c.transaction()?;
             let mut total = 0u64;
             for st in &statements {
-                let params = st.params.iter().map(json_to_sqlite).collect::<AppResult<Vec<_>>>()?;
+                let params: Vec<_> = st.params.iter().map(param_to_sqlite).collect();
                 total += tx.execute(&st.sql, rusqlite::params_from_iter(params))? as u64;
             }
             tx.commit()?;
@@ -426,17 +426,20 @@ pub(crate) fn blob_preview(b: &[u8]) -> String {
     format!("0x{}{}", hex::encode_upper(shown), more)
 }
 
-fn json_to_sqlite(v: &Value) -> AppResult<rusqlite::types::Value> {
+fn param_to_sqlite(p: &Param) -> rusqlite::types::Value {
     use rusqlite::types::Value as V;
-    Ok(match v {
+    let v = match p {
+        Param::Bytes(b) => return V::Blob(b.clone()),
+        Param::Value(v) => v,
+    };
+    match v {
         Value::Null => V::Null,
         Value::Bool(b) => V::Integer(*b as i64),
         Value::Number(n) => n.as_i64().map(V::Integer).unwrap_or_else(|| V::Real(n.as_f64().unwrap_or(0.0))),
         Value::String(s) => V::Text(s.clone()),
-        Value::Array(_) => V::Text(v.to_string()),
-        // a complete binary preview, as its bytes; anything else is refused, never written as JSON text
-        Value::Object(_) => V::Blob(crate::sqlgen::preview_bytes(v).ok_or_else(|| AppError::msg("Unsupported value: an object"))?),
-    })
+        // sqlgen never passes an object or array (see `sqlgen::param`)
+        Value::Array(_) | Value::Object(_) => unreachable!("sqlgen refuses objects and arrays"),
+    }
 }
 
 #[cfg(test)]

@@ -1,7 +1,7 @@
 //! SQL text generation. Identifiers are quoted per dialect, values are always bound parameters.
 
 use crate::error::{AppError, AppResult};
-use crate::model::{ChangeSet, PageRequest, RowValues, SqlStatement};
+use crate::model::{ChangeSet, PageRequest, Param, RowValues, SqlStatement};
 use serde::Serialize;
 use serde_json::Value;
 
@@ -82,7 +82,7 @@ pub fn count_sql(dialect: Dialect, req: &PageRequest) -> String {
     )
 }
 
-fn key_condition(dialect: Dialect, key: &RowValues, params: &mut Vec<Value>) -> AppResult<String> {
+fn key_condition(dialect: Dialect, key: &RowValues, params: &mut Vec<Param>) -> AppResult<String> {
     if key.is_empty() {
         return Err(AppError::msg("Row key is empty; table needs a primary key for editing"));
     }
@@ -110,18 +110,17 @@ pub fn preview_bytes(v: &Value) -> Option<Vec<u8>> {
     hex::decode(obj.get("$preview")?.as_str()?.strip_prefix("0x")?).ok()
 }
 
-/// A value bound as a parameter: plain JSON, or a complete binary preview (written as its bytes).
-/// A preview cut short is refused, so its `0x…` text can never be written over the data or used to find a row.
-fn param(v: &Value) -> AppResult<Value> {
-    if let Some(obj) = v.as_object() {
-        if obj.contains_key("$preview") && preview_bytes(v).is_none() {
-            return Err(AppError::msg("Only a preview of this binary value is loaded, so it can't be written back or used to find the row."));
-        }
-        if !obj.contains_key("$preview") {
-            return Err(AppError::msg("Unsupported value: an object"));
-        }
+/// A value bound as a parameter. A complete binary preview becomes its bytes; one cut short is refused, so its
+/// `0x…` text can never be written over the data or used to find a row. Any other object or array is refused too:
+/// the drivers only ever get plain values and bytes.
+fn param(v: &Value) -> AppResult<Param> {
+    match v {
+        Value::Object(obj) if obj.contains_key("$preview") => preview_bytes(v)
+            .map(Param::Bytes)
+            .ok_or_else(|| AppError::msg("Only a preview of this binary value is loaded, so it can't be written back or used to find the row.")),
+        Value::Object(_) | Value::Array(_) => Err(AppError::msg("Unsupported value: an object or a list")),
+        _ => Ok(Param::Value(v.clone())),
     }
-    Ok(v.clone())
 }
 
 /// Values the grid may set that are SQL keywords, not data: `{"$expr": "DEFAULT"}` etc.
@@ -236,7 +235,11 @@ pub fn preview_sql(stmt: &SqlStatement) -> String {
     out
 }
 
-fn literal(v: &Value) -> String {
+fn literal(p: &Param) -> String {
+    let v = match p {
+        Param::Bytes(b) => return format!("X'{}'", hex::encode_upper(b)),
+        Param::Value(v) => v,
+    };
     match v {
         Value::Null => "NULL".into(),
         Value::Bool(b) => if *b { "1" } else { "0" }.into(),
@@ -432,8 +435,8 @@ mod tests {
         // anything else is refused, never written into SQL
         let full: ChangeSet = serde_json::from_value(json!({ "updates": [{ "key": {"id": {"$preview": "0xCAFE", "complete": true}}, "values": {"raw": {"$preview": "0x00FF", "complete": true}} }] })).unwrap();
         let st = change_set_statements(Dialect::Sqlite, None, "t", &full).unwrap();
-        assert_eq!(st[0].params, vec![json!({"$preview": "0x00FF", "complete": true}), json!({"$preview": "0xCAFE", "complete": true})], "complete previews bind, as bytes in the drivers");
-        assert_eq!(preview_bytes(&st[0].params[0]), Some(vec![0x00, 0xFF]));
+        assert_eq!(st[0].params, vec![Param::Bytes(vec![0x00, 0xFF]), Param::Bytes(vec![0xCA, 0xFE])], "complete previews bind as their bytes");
+        assert_eq!(preview_sql(&st[0]), "UPDATE \"t\" SET \"raw\" = X'00FF' WHERE \"id\" = X'CAFE'");
         let cut: ChangeSet = serde_json::from_value(json!({ "updates": [{ "key": {"id": 1}, "values": {"raw": {"$preview": "0xCAFE…", "complete": false}} }] })).unwrap();
         assert!(change_set_statements(Dialect::Sqlite, None, "t", &cut).is_err(), "a preview cut short is never written");
         let cut_key: ChangeSet = serde_json::from_value(json!({ "deletes": [{"id": {"$preview": "0xCAFE…", "complete": false}}] })).unwrap();

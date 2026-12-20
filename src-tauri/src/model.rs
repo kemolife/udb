@@ -274,7 +274,24 @@ pub struct ChangeSet {
 #[serde(rename_all = "camelCase")]
 pub struct SqlStatement {
     pub sql: String,
-    pub params: Vec<Value>,
+    pub params: Vec<Param>,
+}
+
+/// A bound parameter: a plain JSON value (never an object or array: sqlgen refuses those), or bytes from a
+/// complete binary preview
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(untagged)]
+pub enum Param {
+    Value(Value),
+    Bytes(Vec<u8>),
+}
+
+/// Tests compare params with plain JSON values
+#[cfg(test)]
+impl PartialEq<Value> for Param {
+    fn eq(&self, other: &Value) -> bool {
+        matches!(self, Param::Value(v) if v == other)
+    }
 }
 
 /// A relation the database does not know (no foreign key) but the user confirmed: used like a foreign key
