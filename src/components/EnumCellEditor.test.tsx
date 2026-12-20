@@ -2,7 +2,8 @@ import { GridCellKind } from '@glideapps/glide-data-grid';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { describe, expect, it, vi } from 'vitest';
-import { EnumCellEditor, enumItems, startIndex, type EnumTextCell } from './EnumCellEditor';
+import { EnumCellEditor, type EnumTextCell } from './EnumCellEditor';
+import { currentIndex, enumItems, startIndex } from './EnumList';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 // jsdom has no layout
@@ -30,7 +31,8 @@ function mount(initialValue?: string, value: EnumTextCell = cell) {
 
 describe('enum cell editor', () => {
   it('starts on the typed letter, else on the current value', () => {
-    const at = (data: string, typed?: string) => startIndex(enumItems(cell), { ...cell, data }, typed);
+    const items = enumItems(choices);
+    const at = (data: string, typed?: string) => startIndex(items, currentIndex(items, { value: data }), typed);
     expect(at('offline')).toBe(1);
     expect(at('offline', 'd')).toBe(2);
     expect(at('nope')).toBe(0);
