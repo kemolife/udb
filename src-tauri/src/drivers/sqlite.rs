@@ -329,7 +329,7 @@ impl SqliteSession {
             let tx = c.transaction()?;
             let mut total = 0u64;
             for st in &statements {
-                let params: Vec<_> = st.params.iter().map(param_to_sqlite).collect();
+                let params = st.params.iter().map(param_to_sqlite).collect::<AppResult<Vec<_>>>()?;
                 total += tx.execute(&st.sql, rusqlite::params_from_iter(params))? as u64;
             }
             tx.commit()?;
@@ -412,24 +412,30 @@ pub(crate) fn sqlite_to_json(v: ValueRef) -> Value {
 }
 
 
-fn param_to_sqlite(p: &Param) -> rusqlite::types::Value {
+fn param_to_sqlite(p: &Param) -> AppResult<rusqlite::types::Value> {
     use rusqlite::types::Value as V;
-    match p {
+    Ok(match p {
         Param::Null => V::Null,
         Param::Bool(b) => V::Integer(*b as i64),
         Param::Int(i) => V::Integer(*i),
-        // sqlgen refuses one above i64::MAX for SQLite (see `sqlgen::param`), so this always fits
-        Param::UInt(u) => V::Integer(i64::try_from(*u).unwrap_or(i64::MAX)),
+        // sqlgen refuses one above i64::MAX for SQLite already (see `sqlgen::param`); never clamped here either
+        Param::UInt(u) => V::Integer(i64::try_from(*u).map_err(|_| AppError::msg(format!("{u} is too large for an SQLite integer")))?),
         Param::Float(f) => V::Real(*f),
         Param::Text(s) => V::Text(s.clone()),
         Param::Bytes(b) => V::Blob(b.clone()),
-    }
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn an_integer_too_large_for_sqlite_is_refused_not_clamped() {
+        assert!(param_to_sqlite(&Param::UInt(u64::MAX)).is_err());
+        assert_eq!(param_to_sqlite(&Param::UInt(7)).unwrap(), rusqlite::types::Value::Integer(7));
+    }
 
     async fn test_db() -> (tempfile::TempDir, SqliteSession) {
         let dir = tempfile::tempdir().unwrap();

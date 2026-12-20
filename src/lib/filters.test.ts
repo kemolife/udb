@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { RAW_SQL, compileFilter, newRule, ruleCondition, ruleForValue, stringLiteral, type FilterRule } from './filters';
+import { RAW_SQL, compileFilter, newRule, ruleCondition, ruleForCell, ruleForValue, stringLiteral, type FilterRule } from './filters';
 
 const rule = (column: string, op: FilterRule['op'], value = '', extra: Partial<FilterRule> = {}): FilterRule => ({ ...newRule(column, op, value), ...extra });
 const types = { id: 'bigint unsigned', name: 'varchar(255)', price: 'decimal(10,2)' };
@@ -44,5 +44,9 @@ describe('filter rules', () => {
     expect(ruleCondition(ruleForValue('id', 5245), 'mysql', types)).toBe('`id` = 5245');
     expect(ruleCondition(ruleForValue('name', null), 'mysql', types)).toBe('`name` IS NULL');
     expect(ruleCondition(ruleForValue('name', null, true), 'mysql', types)).toBe('`name` IS NOT NULL');
+    // a foreign key jump on a binary key: the bytes as a hex literal, never the preview text
+    expect(ruleCondition(ruleForCell('mysql', 'id', { $preview: '0xCAFE', complete: true })!, 'mysql', types)).toBe("`id` = X'CAFE'");
+    expect(ruleForCell('mysql', 'id', { $preview: '0xCAFE…', complete: false })).toBeNull();
+    expect(ruleCondition(ruleForCell('sqlite', 'id', 7)!, 'sqlite', types)).toBe('"id" = 7');
   });
 });

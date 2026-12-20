@@ -14,7 +14,11 @@ export interface BinaryPreview {
   $preview: string;
   complete: boolean;
 }
-/** A cell value; `SqlExpr` only appears in unsaved edits */
+/**
+ * A cell value; `SqlExpr` only appears in unsaved edits. The drivers return only scalars and binary previews: JSON
+ * columns come as their text, never as an object, so an object in a loaded cell is always a `BinaryPreview` and a
+ * user's JSON can't be mistaken for one. A driver that parsed JSON into objects would break this rule.
+ */
 export type Cell = string | number | boolean | null | SqlExpr | BinaryPreview;
 
 export const isSqlExpr = (v: unknown): v is SqlExpr => typeof v === 'object' && v !== null && '$expr' in v;

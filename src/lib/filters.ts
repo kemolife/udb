@@ -144,9 +144,19 @@ export function ruleLabel(rule: FilterRule): { column: string; op: string; value
   return { column: rule.column, op: rule.op, value: rule.value };
 }
 
-/** Rule that matches a cell value exactly (filter by value, foreign key jumps) */
-export function ruleForValue(column: string, value: Cell, negate = false): FilterRule {
+/** Rule that matches a cell value exactly (filter by value). Binary previews go through `ruleForCell`. */
+export function ruleForValue(column: string, value: Exclude<Cell, BinaryPreview>, negate = false): FilterRule {
   if (value === null) return newRule(column, negate ? 'IS NOT NULL' : 'IS NULL');
-  const text = typeof value === 'boolean' ? (value ? '1' : '0') : isSqlExpr(value) ? value.$expr : isPreview(value) ? value.$preview : String(value);
+  const text = typeof value === 'boolean' ? (value ? '1' : '0') : isSqlExpr(value) ? value.$expr : String(value);
   return newRule(column, negate ? '<>' : '=', text);
+}
+
+/**
+ * Rule that matches any cell value exactly (foreign key jumps). A complete binary preview matches as a hex literal,
+ * written as an SQL condition since a rule's value is compared as text; null for a preview cut short, whose bytes
+ * aren't loaded.
+ */
+export function ruleForCell(engine: Engine, column: string, value: Cell): FilterRule | null {
+  if (!isPreview(value)) return ruleForValue(column, value);
+  return value.complete ? newRule(RAW_SQL, '=', `${quoteIdent(engine, column)} = X'${value.$preview.slice(2)}'`) : null;
 }

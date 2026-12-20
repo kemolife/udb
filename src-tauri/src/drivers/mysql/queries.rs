@@ -270,6 +270,26 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_padded_binary_key_saves_through_its_complete_preview() {
+        let Some((s, db)) = session().await else {
+            eprintln!("ROWLINE_TEST_MYSQL not set, skipping");
+            return;
+        };
+        // BINARY(n) pads with zero bytes: the preview carries them, so the key matches as read
+        let t = "rowline_t_padkey";
+        s.execute(Some(&db), &format!("DROP TABLE IF EXISTS {t}; CREATE TABLE {t} (id BINARY(4) PRIMARY KEY, note TEXT); INSERT INTO {t} VALUES (x'CAFE', 'old')"), 10)
+            .await
+            .unwrap();
+        let key = s.execute(Some(&db), &format!("SELECT id FROM {t}"), 10).await.unwrap()[0].rows[0][0].clone();
+        assert_eq!(key, json!({ "$preview": "0xCAFE0000", "complete": true }));
+        let changes: ChangeSet = serde_json::from_value(json!({ "updates": [{ "key": { "id": key }, "values": { "note": "new" } }] })).unwrap();
+        assert_eq!(s.apply_changes(Some(&db), t, changes).await.unwrap(), 1);
+        let row = s.execute(Some(&db), &format!("SELECT note, HEX(id) FROM {t}"), 10).await.unwrap()[0].rows[0].clone();
+        assert_eq!(row, vec![json!("new"), json!("CAFE0000")]);
+        s.execute(Some(&db), &format!("DROP TABLE {t}"), 10).await.unwrap();
+    }
+
+    #[tokio::test]
     async fn full_round_trip() {
         let Some((s, db)) = session().await else {
             eprintln!("ROWLINE_TEST_MYSQL not set, skipping");

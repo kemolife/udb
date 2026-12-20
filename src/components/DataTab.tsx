@@ -20,7 +20,7 @@ import { columnMeta } from '../lib/columns';
 import { textCellEdit } from '../lib/cellEdit';
 import { canOpenInEditor, fieldInfos, specialValues, valueOptions, type SpecialValue } from '../lib/fieldValues';
 import { exportRows } from '../lib/export';
-import { compileFilter, ruleForValue, type FilterRule } from '../lib/filters';
+import { compileFilter, ruleForCell, type FilterRule } from '../lib/filters';
 import { structureWithKeys } from '../lib/virtualKeys';
 import { useReferencing, useSchema, useVirtualKeys } from '../store/schema';
 import type { Relation } from '../lib/diagram';
@@ -40,6 +40,8 @@ import { loadHidden, saveHidden, visibleIndexes } from '../lib/hiddenColumns';
 import FilterBar, { type FilterBarHandle, type FilterMode } from './FilterBar';
 
 const PAGE_SIZES = [100, 300, 1000];
+
+const TOO_LONG_TO_FIND = "Only a preview of this binary value is loaded, so the rows it points to can't be found";
 let insertSeq = 0;
 
 export default function DataTab({ tab, active }: { tab: TableTab; active: boolean }) {
@@ -430,7 +432,9 @@ export default function DataTab({ tab, active }: { tab: TableTab; active: boolea
     const col = columns.findIndex((c) => c.name === r.toColumns[0]);
     const value = col >= 0 ? getValue(row, col) : null;
     if (value === null) return;
-    openTable(r.from, 'table', 'data', { filters: [ruleForValue(r.fromColumns[0], value)] });
+    const rule = ruleForCell(session.config.engine, r.fromColumns[0], value);
+    if (!rule) return toast(TOO_LONG_TO_FIND, 'error');
+    openTable(r.from, 'table', 'data', { filters: [rule] });
   };
 
   /** Opens the row a foreign key cell points to: a new tab filtered to it, or this tab */
@@ -438,8 +442,10 @@ export default function DataTab({ tab, active }: { tab: TableTab; active: boolea
     const fk = meta?.[col]?.foreignKey;
     const value = getValue(row, col);
     if (!fk || value === null) return;
+    const rule = ruleForCell(session.config.engine, fk.column, value);
+    if (!rule) return toast(TOO_LONG_TO_FIND, 'error');
     if (sameTab && pending && !(await confirmDialog(`Discard ${pending} unsaved change${pending > 1 ? 's' : ''}?`))) return;
-    openTable(fk.table, 'table', 'data', { filters: [ruleForValue(fk.column, value)], replaceTabId: sameTab ? tab.id : undefined });
+    openTable(fk.table, 'table', 'data', { filters: [rule], replaceTabId: sameTab ? tab.id : undefined });
   };
 
   // the grid may report rows that do not exist (e.g. -1 for the header, or past the end after a reload)

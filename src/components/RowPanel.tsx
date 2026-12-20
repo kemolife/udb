@@ -198,7 +198,7 @@ function Field({ name, info, foreignKey, edited, engine, isNewRow, value, readOn
     else if (o.kind === 'now') onCommit({ $expr: o.keyword });
     else if (o.kind === 'pretty') {
       const pretty = typeof value === 'string' ? prettyJson(value) : null;
-      if (pretty !== null) onCommit(pretty);
+      if (pretty !== null && pretty !== value) onCommit(pretty);
     } else if (o.kind === 'file') {
       try {
         const content = await pickTextFileContent();

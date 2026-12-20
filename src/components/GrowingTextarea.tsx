@@ -1,17 +1,21 @@
 import { useLayoutEffect, useRef, type TextareaHTMLAttributes } from 'react';
 import { cx } from '../lib/ui';
 
+/** The line height the field's class sets (`leading-[18px]`); used only when the style can't be read (as in jsdom) */
 const LINE = 18;
 
-/** Height in px for `lines` lines of text, plus `chrome`: the padding and border, top and bottom */
-export const linesHeight = (lines: number, chrome: number) => lines * LINE + chrome;
+/** Height in px for `lines` lines of `line` px, plus `chrome`: the padding and border, top and bottom */
+export const linesHeight = (lines: number, chrome: number, line = LINE) => lines * line + chrome;
 
-/** Padding and border of `el`, top and bottom, in px, and the border alone (which scrollHeight leaves out) */
-function chromeOf(el: HTMLElement): { chrome: number; border: number } {
+/**
+ * Padding and border of `el`, top and bottom, in px, the border alone (which scrollHeight leaves out), and the line
+ * height: all read from its style, so the CSS is the one place they are set.
+ */
+function chromeOf(el: HTMLElement): { chrome: number; border: number; line: number } {
   const cs = getComputedStyle(el);
   const px = (v: string) => parseFloat(v) || 0;
   const border = px(cs.borderTopWidth) + px(cs.borderBottomWidth);
-  return { chrome: px(cs.paddingTop) + px(cs.paddingBottom) + border, border };
+  return { chrome: px(cs.paddingTop) + px(cs.paddingBottom) + border, border, line: parseFloat(cs.lineHeight) || LINE };
 }
 
 /** Height that fits `content` (the text's scrollHeight) between `min` and `max` px */
@@ -54,19 +58,22 @@ export default function GrowingTextarea({ value, minLines = 2, maxLines = 12, sc
   const chrome = useRef<{ className: string | undefined; value: ReturnType<typeof chromeOf> } | null>(null);
   /** what the last measure was for */
   const measured = useRef<{ value: string; min: number; width: number; cap: number } | null>(null);
+  /** the field's width as its ResizeObserver last saw it, so `fit` reads no layout when it can skip the measure */
+  const width = useRef<number | null>(null);
 
   const fit = () => {
     const el = ref.current;
     if (!el || handSized.current) return;
     if (!chrome.current || chrome.current.className !== className) chrome.current = { className, value: chromeOf(el) };
-    const { chrome: pad, border } = chrome.current.value;
-    const min = linesHeight(minLines, pad);
-    const cap = scroller ? scroller.height - MARGIN : linesHeight(maxLines, pad);
-    const width = el.offsetWidth;
+    const { chrome: pad, border, line } = chrome.current.value;
+    const min = linesHeight(minLines, pad, line);
+    const cap = scroller ? scroller.height - MARGIN : linesHeight(maxLines, pad, line);
+    width.current ??= el.offsetWidth;
+    const w = width.current;
     // only the most it may grow to changed (e.g. the panel's height), and the text is under both the old and the
     // new cap: its height stays, so it skips the measure (with a panel of fields, a resize measures only the long ones)
     const last = measured.current;
-    if (last && auto.current !== null && last.value === value && last.min === min && last.width === width && auto.current < Math.min(last.cap, cap)) {
+    if (last && auto.current !== null && last.value === value && last.min === min && last.width === w && auto.current < Math.min(last.cap, cap)) {
       measured.current = { ...last, cap };
       return;
     }
@@ -78,7 +85,7 @@ export default function GrowingTextarea({ value, minLines = 2, maxLines = 12, sc
     el.style.height = `${h}px`;
     if (box && top !== undefined) box.scrollTop = top;
     auto.current = h;
-    measured.current = { value, min, width, cap };
+    measured.current = { value, min, width: w, cap };
   };
 
   /** the latest `fit`, for the listeners set up once below (it reads `scroller`, which can arrive a render late) */
@@ -94,11 +101,18 @@ export default function GrowingTextarea({ value, minLines = 2, maxLines = 12, sc
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el || typeof ResizeObserver === 'undefined') return;
-    let width = el.offsetWidth;
-    const ro = new ResizeObserver(() => {
-      if (auto.current !== null && Math.abs(el.offsetHeight - auto.current) > 1) handSized.current = true;
-      else if (el.offsetWidth !== width) fitRef.current();
-      width = el.offsetWidth;
+    width.current = el.offsetWidth;
+    const ro = new ResizeObserver(([entry]) => {
+      // the border box from the entry: the observer already measured it
+      const box = entry?.borderBoxSize?.[0];
+      const w = box?.inlineSize ?? el.offsetWidth;
+      const h = box?.blockSize ?? el.offsetHeight;
+      if (auto.current !== null && Math.abs(h - auto.current) > 1) handSized.current = true;
+      else if (w !== width.current) {
+        width.current = w;
+        fitRef.current();
+      }
+      width.current = w;
     });
     ro.observe(el);
     return () => ro.disconnect();

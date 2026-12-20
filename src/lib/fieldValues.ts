@@ -64,12 +64,22 @@ export function isTextLike(type: string): boolean {
 
 /** `text` formatted as indented JSON, or null when it is not a JSON object or array. */
 export function prettyJson(text: string): string | null {
+  const parsed = parseJsonContainer(text);
+  return parsed === undefined ? null : JSON.stringify(parsed, null, 2);
+}
+
+/** Whether `text` is a JSON object or array: a parse without the indent, for checks that run on every render. */
+export function isJsonContainer(text: string): boolean {
+  return parseJsonContainer(text) !== undefined;
+}
+
+function parseJsonContainer(text: string): unknown {
   const s = text.trim();
-  if (!(s.startsWith('{') || s.startsWith('['))) return null;
+  if (!(s.startsWith('{') || s.startsWith('['))) return undefined;
   try {
-    return JSON.stringify(JSON.parse(s), null, 2);
+    return JSON.parse(s) as unknown;
   } catch {
-    return null;
+    return undefined;
   }
 }
 
@@ -85,7 +95,7 @@ export function canOpenInEditor(type: string): boolean {
 
 /** How the value editor shows a value: JSON for JSON columns and text holding a JSON object or array. */
 export function editorMode(type: string, text: string): 'json' | 'text' {
-  return /^\s*json\b/i.test(type) || prettyJson(text) !== null ? 'json' : 'text';
+  return /^\s*json\b/i.test(type) || isJsonContainer(text) ? 'json' : 'text';
 }
 
 /** The menu entries a field offers, in display order. */
@@ -98,8 +108,8 @@ export function valueOptions(field: FieldInfo, engine: Engine, isNewRow: boolean
   if (isTextLike(field.type)) out.push({ kind: 'empty' });
   const now = nowKeyword(field.type);
   if (now) out.push({ kind: 'now', keyword: now });
-  const pretty = typeof value === 'string' ? prettyJson(value) : null;
-  if (pretty !== null && pretty !== value) out.push({ kind: 'pretty' });
+  // indented only when picked; the entry shows for any JSON object or array (already indented: picking it changes nothing)
+  if (typeof value === 'string' && isJsonContainer(value)) out.push({ kind: 'pretty' });
   if (isTextLike(field.type)) out.push({ kind: 'file' });
   return out;
 }

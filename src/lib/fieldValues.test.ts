@@ -35,7 +35,9 @@ describe('field value menu', () => {
     expect(kinds(valueOptions(field('int', { nullable: false, primaryKey: true, autoIncrement: true }), 'mysql', false, 1))).toEqual(['default']);
     expect(kinds(valueOptions(field('int', { nullable: false }), 'mysql', false, 1))).toEqual([]);
     expect(kinds(valueOptions(field('json'), 'mysql', false, '{"a":1}'))).toContain('pretty');
-    expect(kinds(valueOptions(field('json'), 'mysql', false, '{\n  "a": 1\n}'))).not.toContain('pretty');
+    // indented only when picked, so the menu doesn't stringify on each render: it shows for indented JSON too
+    expect(kinds(valueOptions(field('json'), 'mysql', false, '{\n  "a": 1\n}'))).toContain('pretty');
+    expect(kinds(valueOptions(field('json'), 'mysql', false, '{"a": }'))).not.toContain('pretty');
   });
 
   it('SQLite offers DEFAULT only for new rows', () => {
