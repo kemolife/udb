@@ -83,3 +83,21 @@ it('keys typed in the editor do not reach the app: ⌘R, ⌘F and ⌘S of the da
   window.removeEventListener('keydown', appKeys);
   act(() => root.unmount());
 });
+
+it('with the focus outside the dialog, keys still do not reach the app; Escape there closes it; focus moving out comes back', () => {
+  const appKeys = vi.fn();
+  window.addEventListener('keydown', appKeys);
+  const outside = document.createElement('button');
+  document.body.append(outside);
+  const { root, view, onClose } = mount({ value: 'x', type: 'text' });
+  act(() => outside.focus());
+  expect(view().hasFocus).toBe(true);
+  for (const init of [{ key: 'r', metaKey: true }, { key: 'f', metaKey: true }])
+    act(() => document.body.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init })));
+  expect(appKeys).not.toHaveBeenCalled();
+  act(() => document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })));
+  expect(onClose).toHaveBeenCalled();
+  window.removeEventListener('keydown', appKeys);
+  outside.remove();
+  act(() => root.unmount());
+});

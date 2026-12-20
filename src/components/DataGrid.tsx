@@ -13,10 +13,11 @@ import {
   type Item,
   type Theme,
 } from '@glideapps/glide-data-grid';
-import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
+import { forwardRef, useCallback, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { boolValue, weekdayName, type ColumnMeta } from '../lib/columns';
 import { isSqlExpr, type Cell, type ResultColumn, type SortSpec } from '../lib/types';
 import { cellStats, formatCell, formatNumber, withAlpha } from '../lib/ui';
+import { useSystemDark } from '../lib/useIsDark';
 import { useApp } from '../store/app';
 import { EnumCellEditor, type EnumSpecial, type EnumTextCell } from './EnumCellEditor';
 
@@ -33,6 +34,8 @@ export interface DataGridProps {
   editable?: boolean;
   /** a new value typed or picked; NULL and `{ $expr: 'DEFAULT' }` come from the ENUM list */
   onEdit?: (row: number, col: number, value: Cell) => void;
+  /** the cell shows only a `0x…` preview of binary data: not editable as text */
+  isPreview?: (row: number, col: number) => boolean;
   /** NULL / DEFAULT offered in the list of an ENUM cell; none when left out */
   enumSpecials?: (row: number, col: number) => EnumSpecial[];
   onSelectRows?: (rows: number[]) => void;
@@ -83,13 +86,7 @@ interface Palette {
 function useThemeKey() {
   const mode = useApp((s) => s.theme);
   const style = useApp((s) => s.colorStyle);
-  const [systemDark, setSystemDark] = useState(() => window.matchMedia?.('(prefers-color-scheme: dark)').matches ?? false);
-  useEffect(() => {
-    const mq = window.matchMedia?.('(prefers-color-scheme: dark)');
-    const fn = (e: MediaQueryListEvent) => setSystemDark(e.matches);
-    mq?.addEventListener('change', fn);
-    return () => mq?.removeEventListener('change', fn);
-  }, []);
+  const systemDark = useSystemDark();
   return `${mode}-${style}-${systemDark}`;
 }
 
@@ -173,7 +170,7 @@ function fkArrowX(rect: { x: number; width: number }, alignRight: boolean, value
 }
 
 const DataGrid = forwardRef<DataGridHandle, DataGridProps>(function DataGrid(props, ref) {
-  const { columns, meta, rowCount, getValue, getRowState, isCellEdited, editable, onEdit, enumSpecials, onSelectRows, sort, onHeaderClick, onDeleteRows, onCellMenu, onHeaderMenu, onOpenForeignKey } = props;
+  const { columns, meta, rowCount, getValue, getRowState, isCellEdited, editable, onEdit, isPreview, enumSpecials, onSelectRows, sort, onHeaderClick, onDeleteRows, onCellMenu, onHeaderMenu, onOpenForeignKey } = props;
   const themeKey = useThemeKey();
   const { theme, palette } = useGridTheme(themeKey);
   const [widths, setWidths] = useState<Record<string, number>>({});
@@ -276,7 +273,8 @@ const DataGrid = forwardRef<DataGridHandle, DataGridProps>(function DataGrid(pro
         data: isNull || isExpr ? '' : text,
         displayData: text.length > 500 ? `${text.slice(0, 500)}…` : text,
         allowOverlay: true,
-        readonly,
+        // typing over a preview would write the `0x…` text over the bytes
+        readonly: readonly || (isPreview?.(row, col) ?? false),
         themeOverride: isNull
           ? { textDark: palette.nullFaint, ...editedBg }
           : isExpr
@@ -296,7 +294,7 @@ const DataGrid = forwardRef<DataGridHandle, DataGridProps>(function DataGrid(pro
       }
       return cell;
     },
-    [getValue, colMeta, getRowState, isCellEdited, editable, palette, alignRight, fkHover, enumSpecials],
+    [getValue, colMeta, getRowState, isCellEdited, editable, isPreview, palette, alignRight, fkHover, enumSpecials],
   );
 
   const getRowThemeOverride = useCallback(

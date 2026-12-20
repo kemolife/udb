@@ -1,4 +1,5 @@
-import type { Cell, Engine, SqlKeyword } from './types';
+import { enumChoices } from './filters';
+import type { Cell, Engine, ResultColumn, SqlKeyword, TableStructure } from './types';
 
 /** One entry of the value menu next to a field in the row panel */
 export type ValueOption =
@@ -16,6 +17,32 @@ export interface FieldInfo {
   autoIncrement: boolean;
   /** the column's default as the database reports it; null = none */
   defaultValue: string | null;
+}
+
+/**
+ * FieldInfo of each result column, by index: from the table structure, or loose defaults (any type, NULL allowed)
+ * for a column the structure does not have. The grid and the row panel both use it, so they agree.
+ */
+export function fieldInfos(columns: ResultColumn[], structure: TableStructure | null): FieldInfo[] {
+  const byName = new Map(structure?.columns.map((c) => [c.name, c]) ?? []);
+  return columns.map((c) => {
+    const s = byName.get(c.name);
+    return {
+      type: s?.dataType ?? c.typeName,
+      nullable: s?.nullable ?? true,
+      primaryKey: !!s?.primaryKey,
+      autoIncrement: !!s?.autoIncrement,
+      defaultValue: s?.defaultValue ?? null,
+    };
+  });
+}
+
+/** NULL and DEFAULT: the values an ENUM list offers below its own, when the column allows them */
+export type SpecialValue = 'null' | 'default';
+
+/** The NULL / DEFAULT entries among a field's value options, in menu order. */
+export function specialValues(options: ValueOption[]): SpecialValue[] {
+  return options.flatMap((o) => (o.kind === 'null' || o.kind === 'default' ? [o.kind] : []));
 }
 
 /** The SQL keyword for "now" that fits the column type, or null for non-date/time columns. */
@@ -53,7 +80,7 @@ export function isBinaryType(type: string): boolean {
 
 /** Columns the value editor opens: text and JSON. ENUM picks from a list, and binary values are only a 0x… preview. */
 export function canOpenInEditor(type: string): boolean {
-  return !/^\s*enum\s*\(/i.test(type) && isTextLike(type) && !isBinaryType(type);
+  return enumChoices(type) === null && isTextLike(type) && !isBinaryType(type);
 }
 
 /** How the value editor shows a value: JSON for JSON columns and text holding a JSON object or array. */

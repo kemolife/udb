@@ -50,16 +50,23 @@ export default function ValueEditor({ name, type, value, readOnly, readOnlyReaso
 
   const dialog = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    // ⌘↵ / ⌘S apply: capture phase, before CodeMirror inserts a blank line (or the tab saves to the database)
-    const onApplyKey = (e: KeyboardEvent) => {
+    const inDialog = (t: EventTarget | null) => t instanceof Node && !!dialog.current?.contains(t);
+    // capture phase, so it runs before CodeMirror and before the app's own shortcuts
+    const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && (e.key === 's' || e.key === 'Enter')) {
+        // ⌘↵ / ⌘S apply, before CodeMirror inserts a blank line (or the data tab saves to the database)
         e.preventDefault();
         e.stopPropagation();
         apply();
+      } else if (!inDialog(e.target)) {
+        // focus outside the dialog (the page, after a click on its header): the dialog is modal, so the
+        // key goes nowhere else either (the data tab's ⌘R refresh, ⌘F filter)
+        e.preventDefault();
+        e.stopPropagation();
+        if (e.key === 'Escape') void cancel();
       }
     };
-    // Escape after CodeMirror, which closes its search panel first; nothing typed here reaches the
-    // app's own shortcuts (the data tab's ⌘R refresh, ⌘F filter, ⌘S save)
+    // inside the dialog: Escape after CodeMirror, which closes its search panel first; nothing reaches the app
     const onDialogKey = (e: KeyboardEvent) => {
       e.stopPropagation();
       if (e.key === 'Escape' && !e.defaultPrevented) {
@@ -67,18 +74,18 @@ export default function ValueEditor({ name, type, value, readOnly, readOnlyReaso
         void cancel();
       }
     };
-    // Escape with the focus outside the dialog (after a click on its header)
-    const onWindowKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !e.defaultPrevented && !(e.target instanceof Node && dialog.current?.contains(e.target))) void cancel();
+    // Tab past the last button (or anything else moving focus out) brings it back to the text
+    const onFocus = (e: FocusEvent) => {
+      if (!inDialog(e.target)) ref.current?.view?.focus();
     };
     const el = dialog.current;
-    window.addEventListener('keydown', onApplyKey, true);
+    window.addEventListener('keydown', onKey, true);
     el?.addEventListener('keydown', onDialogKey);
-    window.addEventListener('keydown', onWindowKey);
+    document.addEventListener('focusin', onFocus);
     return () => {
-      window.removeEventListener('keydown', onApplyKey, true);
+      window.removeEventListener('keydown', onKey, true);
       el?.removeEventListener('keydown', onDialogKey);
-      window.removeEventListener('keydown', onWindowKey);
+      document.removeEventListener('focusin', onFocus);
     };
   }, [apply, cancel]);
 

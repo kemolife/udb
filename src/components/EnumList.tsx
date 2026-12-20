@@ -1,9 +1,12 @@
+import { useDismiss } from '../lib/useDismiss';
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { cx } from '../lib/ui';
 
 /** NULL / DEFAULT, offered below the values when the column allows them */
-export type EnumSpecial = 'null' | 'default';
+import type { SpecialValue } from '../lib/fieldValues';
+
+export type EnumSpecial = SpecialValue;
 
 export interface EnumItem {
   label: string;
@@ -58,6 +61,8 @@ interface Props {
  * Opens over its field, flips up near the bottom of the window. Arrows move, letters jump, Enter / Tab / click pick.
  * Like a macOS menu, nothing behind it scrolls while it is open.
  */
+const ignore = () => {};
+
 export default function EnumList({ items, current, anchor, typed: typedFirst, onPick, onCancel, owner, testId = 'enum-list' }: Props) {
   const [active, setActive] = useState(() => startIndex(items, current, typedFirst));
   const listRef = useRef<HTMLDivElement>(null);
@@ -74,20 +79,9 @@ export default function EnumList({ items, current, anchor, typed: typedFirst, on
     // placed once, when it opens: nothing behind it scrolls while it is open
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  useEffect(() => {
-    const inside = (e: Event) => e.target instanceof Node && !!listRef.current?.contains(e.target);
-    const block = (e: WheelEvent) => !inside(e) && e.preventDefault();
-    window.addEventListener('wheel', block, { capture: true, passive: false });
-    if (!onCancel) return () => window.removeEventListener('wheel', block, { capture: true });
-    const outside = (e: Event) => !inside(e) && !(e.target instanceof Node && owner?.contains(e.target)) && onCancel();
-    window.addEventListener('pointerdown', outside, true);
-    window.addEventListener('blur', onCancel);
-    return () => {
-      window.removeEventListener('wheel', block, { capture: true });
-      window.removeEventListener('pointerdown', outside, true);
-      window.removeEventListener('blur', onCancel);
-    };
-  }, [onCancel, owner]);
+  // nothing behind it scrolls while it is open; in the row panel a click outside, Escape or leaving the app
+  // also cancels it (the grid handles those itself, so there it only blocks the wheel)
+  useDismiss(listRef, onCancel ?? ignore, true, { owner, wheel: 'block', closeOnBlur: !!onCancel });
   // letters typed while the list is open jump to the next item starting with them
   const typed = useRef({ text: '', at: 0 });
 

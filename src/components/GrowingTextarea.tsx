@@ -13,28 +13,27 @@ export function fitHeight(content: number, min: number, max: number): number {
   return Math.min(Math.max(content, min), Math.max(min, max));
 }
 
-function scrollParent(el: HTMLElement): HTMLElement | null {
-  for (let p = el.parentElement; p; p = p.parentElement) {
-    if (/(auto|scroll)/.test(getComputedStyle(p).overflowY)) return p;
-  }
-  return null;
-}
+/** Room left above and below it when it grows to the height of the container it scrolls in */
+const MARGIN = 12;
 
 type Props = Omit<TextareaHTMLAttributes<HTMLTextAreaElement>, 'rows' | 'style'> & {
   value: string;
   minLines?: number;
-  /** the most it grows to, in lines; ignored when `maxHeight` is given */
+  /** the most it grows to, in lines; ignored when `scroller` is given */
   maxLines?: number;
-  /** the most it grows to, in px, measured each time it fits (e.g. the visible height of the panel it is in) */
-  maxHeight?: (el: HTMLTextAreaElement) => number;
+  /**
+   * The container it scrolls in (e.g. a panel): it grows up to that container's visible height, so the whole
+   * value shows, and measuring keeps the container's scroll position.
+   */
+  scroller?: HTMLElement | null;
 };
 
 /**
- * A textarea as tall as its wrapped text (from `minLines` to `maxLines` or `maxHeight`, then it scrolls).
+ * A textarea as tall as its wrapped text (from `minLines` to `maxLines`, or the height of its `scroller`, then it scrolls).
  * Grows and shrinks while typing and when its width or the window changes. Dragging its corner sets the
  * height by hand: from then on it keeps that height.
  */
-export default function GrowingTextarea({ value, minLines = 2, maxLines = 12, maxHeight, className, ...rest }: Props) {
+export default function GrowingTextarea({ value, minLines = 2, maxLines = 12, scroller, className, ...rest }: Props) {
   const ref = useRef<HTMLTextAreaElement>(null);
   /** the height this component set last; any other height came from dragging the corner */
   const auto = useRef<number | null>(null);
@@ -44,17 +43,18 @@ export default function GrowingTextarea({ value, minLines = 2, maxLines = 12, ma
     const el = ref.current;
     if (!el || handSized.current) return;
     // measuring sets the height to auto for a moment: keep the scroll position of what it sits in
-    const scroller = scrollParent(el);
-    const top = scroller?.scrollTop;
+    const box = scroller;
+    const top = box?.scrollTop;
     el.style.height = 'auto';
-    const h = fitHeight(el.scrollHeight + 2, linesHeight(minLines), maxHeight ? maxHeight(el) : linesHeight(maxLines));
+    const h = fitHeight(el.scrollHeight + 2, linesHeight(minLines), box ? box.clientHeight - MARGIN : linesHeight(maxLines));
     el.style.height = `${h}px`;
-    if (scroller && top !== undefined) scroller.scrollTop = top;
+    if (box && top !== undefined) box.scrollTop = top;
     auto.current = h;
   };
 
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  useLayoutEffect(fit, [value, minLines, maxLines]);
+  // the scroller arrives a render later than the field (a parent's ref is set after its children's effects)
+  useLayoutEffect(fit, [value, minLines, maxLines, scroller]);
 
   useLayoutEffect(() => {
     const el = ref.current;

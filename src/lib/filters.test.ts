@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { RAW_SQL, compileFilter, enumValues, newRule, ruleCondition, ruleForValue, stringLiteral, type FilterRule } from './filters';
+import { RAW_SQL, compileFilter, enumValues, newRule, ruleCondition, ruleForValue, stringLiteral, type FilterRule, enumChoices } from './filters';
 
 const rule = (column: string, op: FilterRule['op'], value = '', extra: Partial<FilterRule> = {}): FilterRule => ({ ...newRule(column, op, value), ...extra });
 const types = { id: 'bigint unsigned', name: 'varchar(255)', price: 'decimal(10,2)' };
@@ -51,4 +51,11 @@ describe('filter rules', () => {
     expect(enumValues("set('a','b')")).toEqual(['a', 'b']);
     expect(enumValues('varchar(20)')).toBeNull();
   });
+});
+
+it('enumChoices: the values of an ENUM column; null for SET and other types', () => {
+  expect(enumChoices("enum('new','it''s')")).toEqual(['new', "it's"]);
+  expect(enumChoices(" ENUM ('a')")).toEqual(['a']);
+  expect(enumChoices("set('a','b')")).toBeNull();
+  expect(enumChoices('varchar(20)')).toBeNull();
 });

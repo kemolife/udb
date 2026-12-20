@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { editorMode, isBinaryType, isTextLike, nowKeyword, prettyJson, valueOptions, type FieldInfo } from './fieldValues';
+import { editorMode, fieldInfos, isBinaryType, specialValues, isTextLike, nowKeyword, prettyJson, valueOptions, type FieldInfo } from './fieldValues';
 
 const field = (type: string, extra: Partial<FieldInfo> = {}): FieldInfo => ({ type, nullable: true, primaryKey: false, autoIncrement: false, defaultValue: null, ...extra });
 const kinds = (opts: { kind: string }[]) => opts.map((o) => o.kind);
@@ -56,5 +56,20 @@ describe('value editor', () => {
     expect(editorMode('text', '[1, 2]')).toBe('json');
     expect(editorMode('text', '42')).toBe('text');
     expect(editorMode('varchar(255)', '{not json')).toBe('text');
+  });
+});
+
+describe('fieldInfos and specialValues', () => {
+  it('fieldInfos: from the structure by column name, loose defaults for a column it lacks', () => {
+    const structure = { name: 't', kind: 'table' as const, indexes: [], foreignKeys: [], ddl: null, columns: [{ name: 'id', dataType: 'int', nullable: false, defaultValue: null, primaryKey: true, autoIncrement: true, comment: null }] };
+    expect(fieldInfos([{ name: 'id', typeName: 'LONG' }, { name: 'total', typeName: 'DECIMAL' }], structure)).toEqual([
+      { type: 'int', nullable: false, primaryKey: true, autoIncrement: true, defaultValue: null },
+      { type: 'DECIMAL', nullable: true, primaryKey: false, autoIncrement: false, defaultValue: null },
+    ]);
+  });
+
+  it('specialValues: NULL and DEFAULT only, in menu order', () => {
+    expect(specialValues(valueOptions(field("enum('a')", { defaultValue: 'a' }), 'mysql', false, 'a'))).toEqual(['null', 'default']);
+    expect(specialValues(valueOptions(field("enum('a')", { nullable: false }), 'mysql', false, 'a'))).toEqual([]);
   });
 });

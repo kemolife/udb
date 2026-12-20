@@ -177,6 +177,7 @@ async fn run_query(c: &mut Conn, sql: &str, max_rows: usize, killer: Option<&Mys
         .map(|col| ResultColumn { name: col.name_str().to_string(), type_name: type_name(col) })
         .collect();
     let mut rows = Vec::new();
+    let mut previews = Vec::new();
     let mut truncated = false;
     while let Some(row) = qr.next().await? {
         if rows.len() >= max_rows {
@@ -185,6 +186,11 @@ async fn run_query(c: &mut Conn, sql: &str, max_rows: usize, killer: Option<&Mys
         }
         let row: Row = row;
         let values = row.unwrap();
+        for (i, (v, col)) in values.iter().zip(cols.iter()).enumerate() {
+            if is_preview(v, col) {
+                previews.push([rows.len(), i]);
+            }
+        }
         rows.push(values.iter().zip(cols.iter()).map(|(v, col)| mysql_to_json(v, col)).collect());
     }
     if truncated {
@@ -196,7 +202,7 @@ async fn run_query(c: &mut Conn, sql: &str, max_rows: usize, killer: Option<&Mys
         // what the server already sent still has to be read; after the kill it ends with "interrupted"
         while let Ok(Some(_)) = qr.next().await {}
     }
-    Ok(QueryResult { columns, rows, affected_rows: None, elapsed_ms: start.elapsed().as_millis() as u64, truncated, ..Default::default() })
+    Ok(QueryResult { columns, rows, affected_rows: None, elapsed_ms: start.elapsed().as_millis() as u64, truncated, previews, ..Default::default() })
 }
 
 #[cfg(test)]

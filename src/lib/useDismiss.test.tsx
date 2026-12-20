@@ -41,3 +41,32 @@ it('menus still close on window blur', () => {
   window.dispatchEvent(new Event('blur'));
   expect(onClose).toHaveBeenCalledWith('blur');
 });
+
+it('owner and wheel: "block": a click on the opener is not outside; the wheel outside is blocked, not closing', () => {
+  const onClose = vi.fn();
+  const opener = document.body.appendChild(document.createElement('button'));
+  function List() {
+    const ref = useRef<HTMLDivElement>(null);
+    useDismiss(ref, onClose, true, { owner: opener, wheel: 'block' });
+    return <div ref={ref} id="list" />;
+  }
+  const host = document.body.appendChild(document.createElement('div'));
+  const root = createRoot(host);
+  act(() => root.render(<List />));
+  cleanup = () => {
+    act(() => root.unmount());
+    host.remove();
+    opener.remove();
+  };
+  opener.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+  expect(onClose).not.toHaveBeenCalled();
+  const outsideWheel = new WheelEvent('wheel', { bubbles: true, cancelable: true });
+  document.body.dispatchEvent(outsideWheel);
+  expect(outsideWheel.defaultPrevented).toBe(true);
+  const insideWheel = new WheelEvent('wheel', { bubbles: true, cancelable: true });
+  document.getElementById('list')!.dispatchEvent(insideWheel);
+  expect(insideWheel.defaultPrevented).toBe(false);
+  expect(onClose).not.toHaveBeenCalled();
+  document.body.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+  expect(onClose).toHaveBeenCalledWith('outside');
+});

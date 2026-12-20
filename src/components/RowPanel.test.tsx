@@ -95,9 +95,10 @@ it('the ✕ in Find field clears the search; so does Escape', () => {
   act(() => root.unmount());
 });
 
-it('text fields open in the value editor; Apply changes the field; binary fields have no editor', () => {
+it('the ⤢ of a text field asks the tab to open the value editor; binary fields have none', () => {
   const col = (name: string, dataType: string) => ({ name, dataType, nullable: true, defaultValue: null, primaryKey: false, autoIncrement: false, comment: null });
   const onChange = vi.fn();
+  const onOpenEditor = vi.fn();
   const host = document.createElement('div');
   document.body.append(host);
   const root = createRoot(host);
@@ -118,6 +119,7 @@ it('text fields open in the value editor; Apply changes the field; binary fields
         engine="mysql"
         onChange={onChange}
         isEdited={() => false}
+        onOpenEditor={onOpenEditor}
         rowLabel="id 1"
         pending={0}
         onSave={() => {}}
@@ -128,11 +130,44 @@ it('text fields open in the value editor; Apply changes the field; binary fields
   const expand = host.querySelectorAll<HTMLButtonElement>('[data-testid="field-expand"]');
   expect([...expand].map((b) => b.getAttribute('aria-label'))).toEqual(['Open payload in editor']);
   act(() => expand[0].click());
-  const editor = () => document.querySelector('[data-testid="value-editor"]');
-  expect(editor()).not.toBeNull();
-  act(() => document.querySelector<HTMLButtonElement>('[data-testid="value-format"]')!.click());
-  act(() => document.querySelector<HTMLButtonElement>('[data-testid="value-apply"]')!.click());
-  expect(onChange).toHaveBeenCalledWith(0, '{\n  "a": 1\n}');
-  expect(editor()).toBeNull();
+  expect(onOpenEditor).toHaveBeenCalledWith(0);
+  expect(onChange).not.toHaveBeenCalled();
+  act(() => root.unmount());
+});
+
+it('a TEXT field holding a blob preview cannot be typed over or opened in the editor; NULL still replaces it', () => {
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const onChange = vi.fn();
+  act(() =>
+    root.render(
+      <RowPanel
+        columns={[{ name: 'body', typeName: 'TEXT' }]}
+        structure={{ ...structure, columns: [{ name: 'body', dataType: 'TEXT', nullable: true, defaultValue: null, primaryKey: false, autoIncrement: false, comment: null }] }}
+        row={0}
+        selectedCount={1}
+        getValue={() => '0xCAFE'}
+        rowState={null}
+        editable
+        engine="sqlite"
+        onChange={onChange}
+        isEdited={() => false}
+        isPreview={() => true}
+        rowLabel="id 1"
+        pending={0}
+        onSave={() => {}}
+        onDiscard={() => {}}
+      />,
+    ),
+  );
+  const input = host.querySelector<HTMLInputElement>('[data-testid="row-field"] input')!;
+  expect(input.readOnly).toBe(true);
+  expect(input.title).toMatch(/only a preview/);
+  expect(host.querySelector('[data-testid="field-expand"]')).toBeNull();
+  act(() => host.querySelector<HTMLButtonElement>('[data-testid="field-menu"]')!.click());
+  const nullItem = [...document.querySelectorAll('button')].find((b) => b.textContent === 'NULL')!;
+  act(() => nullItem.click());
+  expect(onChange).toHaveBeenCalledWith(0, null);
   act(() => root.unmount());
 });

@@ -113,6 +113,8 @@ export interface QueryResult {
   statement: string | null;
   /** the statement failed: a script keeps the results before it and stops here */
   error?: string;
+  /** cells holding only a `0x…` preview of binary data, as [row, column]: never written back as text */
+  previews?: [number, number][];
 }
 
 export type RowValues = Record<string, Cell>;

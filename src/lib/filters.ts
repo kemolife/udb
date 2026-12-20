@@ -151,6 +151,11 @@ export function ruleForValue(column: string, value: Cell, negate = false): Filte
   return newRule(column, negate ? '<>' : '=', text);
 }
 
+/** The values to pick from for an ENUM column; null for other types. SET holds several values, so it gets none. */
+export function enumChoices(dataType: string): string[] | null {
+  return /^\s*enum\s*\(/i.test(dataType) ? enumValues(dataType) : null;
+}
+
 /** Values of an ENUM / SET column type: `enum('new','it''s')` → ['new', "it's"]; null for other types */
 export function enumValues(dataType: string): string[] | null {
   const m = /^\s*(?:enum|set)\s*\((.*)\)\s*$/is.exec(dataType);

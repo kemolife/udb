@@ -1,4 +1,4 @@
-import { enumValues } from './filters';
+import { enumChoices } from './filters';
 import type { ColumnInfo, ResultColumn, TableStructure } from './types';
 
 /** How the grid shows a column: header badges, type hint and value style. */
@@ -51,7 +51,7 @@ export function columnMeta(columns: ResultColumn[], structure: TableStructure | 
       boolean,
       numeric,
       weekday: numeric && WEEKDAY_NAME.test(c.name),
-      enumChoices: /^\s*enum\s*\(/i.test(type) ? enumValues(type) : null,
+      enumChoices: enumChoices(type),
     };
   });
 }

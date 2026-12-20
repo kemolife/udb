@@ -71,6 +71,11 @@ pub(super) fn type_name(col: &Column) -> String {
     }
 }
 
+/// Whether `mysql_to_json` turns this value into a `0x…` preview instead of its content.
+pub(super) fn is_preview(v: &MyValue, col: &Column) -> bool {
+    matches!(v, MyValue::Bytes(_)) && is_binary(col)
+}
+
 /// Text protocol delivers values as bytes; numbers become JSON numbers only when exact.
 pub(super) fn mysql_to_json(v: &MyValue, col: &Column) -> Value {
     use ColumnType::*;

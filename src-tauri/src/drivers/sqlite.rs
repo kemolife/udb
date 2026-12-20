@@ -384,6 +384,7 @@ fn run_query(c: &Connection, sql: &str, params: &[rusqlite::types::Value], max_r
         .map(|col| ResultColumn { name: col.name().to_string(), type_name: col.decl_type().unwrap_or("").to_string() })
         .collect();
     let mut rows_out = Vec::new();
+    let mut previews = Vec::new();
     let mut truncated = false;
     let mut rows = stmt.query(rusqlite::params_from_iter(params.iter()))?;
     while let Some(r) = rows.next()? {
@@ -393,11 +394,16 @@ fn run_query(c: &Connection, sql: &str, params: &[rusqlite::types::Value], max_r
         }
         let mut out = Vec::with_capacity(column_count);
         for i in 0..column_count {
-            out.push(sqlite_to_json(r.get_ref(i)?));
+            let v = r.get_ref(i)?;
+            // any column can hold a blob in SQLite, whatever its declared type
+            if matches!(v, ValueRef::Blob(_)) {
+                previews.push([rows_out.len(), i]);
+            }
+            out.push(sqlite_to_json(v));
         }
         rows_out.push(out);
     }
-    Ok(QueryResult { columns, rows: rows_out, affected_rows: None, elapsed_ms: start.elapsed().as_millis() as u64, truncated, ..Default::default() })
+    Ok(QueryResult { columns, rows: rows_out, affected_rows: None, elapsed_ms: start.elapsed().as_millis() as u64, truncated, previews, ..Default::default() })
 }
 
 pub(crate) fn sqlite_to_json(v: ValueRef) -> Value {
@@ -478,6 +484,16 @@ mod tests {
         assert!(o.indexes.iter().any(|i| i.name == "idx_orders_customer"));
     }
 
+    #[test]
+    fn a_blob_in_a_text_column_is_a_preview_too() {
+        // SQLite stores whatever it gets: the declared type does not say whether a cell is a blob
+        let c = Connection::open_in_memory().unwrap();
+        c.execute_batch("CREATE TABLE notes (body TEXT); INSERT INTO notes VALUES ('plain'), (x'CAFE');").unwrap();
+        let r = run_query(&c, "SELECT body FROM notes", &[], 10).unwrap();
+        assert_eq!(r.rows, vec![vec![json!("plain")], vec![json!("0xCAFE")]]);
+        assert_eq!(r.previews, vec![[1, 0]]);
+    }
+
     #[tokio::test]
     async fn pages_count_and_value_types() {
         let (_d, s) = test_db().await;
@@ -487,6 +503,7 @@ mod tests {
         assert!(page.truncated);
         assert_eq!(page.rows[0], vec![json!(1), json!("Ann"), json!("ann@x.io"), json!("0xDEADBEEF"), json!(1.5)]);
         assert_eq!(page.columns[3].type_name, "BLOB");
+        assert_eq!(page.previews, vec![[0, 3]], "only Ann's photo is a 0x… preview; Bob's NULL photo is not");
         let last = s.select_page(PageRequest { offset: 2, ..req.clone() }).await.unwrap();
         assert_eq!(last.rows.len(), 1);
         assert!(!last.truncated);

@@ -3,15 +3,14 @@ import { ResizeHandle, usePanelWidth } from '../lib/panelWidth';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { pickTextFileContent } from '../lib/api';
-import { canOpenInEditor, prettyJson, valueOptions, type FieldInfo, type ValueOption } from '../lib/fieldValues';
+import { canOpenInEditor, fieldInfos, prettyJson, specialValues, valueOptions, type FieldInfo, type ValueOption } from '../lib/fieldValues';
 import { useDismiss } from '../lib/useDismiss';
 import { useApp } from '../store/app';
 import { isSqlExpr, type Cell, type Engine, type ResultColumn, type TableStructure } from '../lib/types';
 import { cx } from '../lib/ui';
-import { enumValues } from '../lib/filters';
+import { enumChoices } from '../lib/filters';
 import EnumField from './EnumField';
 import GrowingTextarea from './GrowingTextarea';
-import ValueEditor from './ValueEditor';
 import type { RowState } from './DataGrid';
 
 interface Props {
@@ -26,6 +25,10 @@ interface Props {
   onChange: (col: number, value: Cell) => void;
   /** unsaved edit in this field of the selected row */
   isEdited: (col: number) => boolean;
+  /** the field shows only a `0x…` preview of binary data: NULL or a file can replace it, typing can't */
+  isPreview?: (col: number) => boolean;
+  /** open this field of the row in the value editor (the data tab shows it, as for a grid cell) */
+  onOpenEditor?: (col: number) => void;
   /** primary key text of the row, e.g. `id 91` */
   rowLabel: string | null;
   pending: number;
@@ -36,10 +39,12 @@ interface Props {
 }
 
 /** Right panel: all fields of the selected row, editable like TablePlus. */
-export default function RowPanel({ columns, structure, row, selectedCount, getValue, rowState, editable, engine, onChange, isEdited, rowLabel, referencedBy = [] }: Props) {
+export default function RowPanel({ columns, structure, row, selectedCount, getValue, rowState, editable, engine, onChange, isEdited, isPreview, onOpenEditor, rowLabel, referencedBy = [] }: Props) {
   const [filter, setFilter] = useState('');
   const findRef = useRef<HTMLInputElement>(null);
-  const info = useMemo(() => new Map(structure?.columns.map((c) => [c.name, c]) ?? []), [structure]);
+  // the fields scroll here: a long value grows up to its visible height (state, not a ref: the fields refit when it is set)
+  const [fieldsEl, setFieldsEl] = useState<HTMLDivElement | null>(null);
+  const fields = useMemo(() => fieldInfos(columns, structure), [columns, structure]);
   const fkColumns = useMemo(() => new Set(structure?.foreignKeys.filter((f) => f.columns.length === 1).map((f) => f.columns[0]) ?? []), [structure]);
   const readOnly = !editable || rowState === 'deleted';
   const width = usePanelWidth('rowPanel');
@@ -87,27 +92,23 @@ export default function RowPanel({ columns, structure, row, selectedCount, getVa
       {row == null ? (
         <div className="flex flex-1 items-center justify-center px-6 text-center text-[12.5px] text-ink-3">Select a row to see all its fields.</div>
       ) : (
-        <div className="min-h-0 flex-1 overflow-y-auto py-1" data-row-fields>
+        <div ref={setFieldsEl} className="min-h-0 flex-1 overflow-y-auto py-1">
           {columns.map((c, i) => {
             if (filter && !c.name.toLowerCase().includes(filter.toLowerCase())) return null;
-            const meta = info.get(c.name);
             return (
               <Field
                 key={`${row}-${c.name}`}
                 name={c.name}
-                info={{
-                  type: meta?.dataType ?? c.typeName,
-                  primaryKey: !!meta?.primaryKey,
-                  nullable: meta?.nullable ?? true,
-                  autoIncrement: !!meta?.autoIncrement,
-                  defaultValue: meta?.defaultValue ?? null,
-                }}
+                info={fields[i]}
                 foreignKey={fkColumns.has(c.name)}
                 edited={isEdited(i)}
                 engine={engine}
                 isNewRow={rowState === 'inserted'}
                 value={getValue(row, i)}
                 readOnly={readOnly}
+                preview={isPreview?.(i) ?? false}
+                scroller={fieldsEl}
+                onOpenEditor={onOpenEditor && (() => onOpenEditor(i))}
                 onCommit={(v) => onChange(i, v)}
               />
             );
@@ -150,10 +151,14 @@ interface FieldProps {
   isNewRow: boolean;
   value: Cell;
   readOnly: boolean;
+  preview: boolean;
+  /** the list of fields, which scrolls */
+  scroller: HTMLDivElement | null;
   onCommit: (v: Cell) => void;
+  onOpenEditor?: () => void;
 }
 
-function Field({ name, info, foreignKey, edited, engine, isNewRow, value, readOnly, onCommit }: FieldProps) {
+function Field({ name, info, foreignKey, edited, engine, isNewRow, value, readOnly, preview, scroller, onCommit, onOpenEditor }: FieldProps) {
   const expr = isSqlExpr(value) ? value.$expr : null;
   const text = value === null || expr ? '' : String(value);
   const [draft, setDraft] = useState(text);
@@ -169,9 +174,11 @@ function Field({ name, info, foreignKey, edited, engine, isNewRow, value, readOn
   const options = readOnly ? [] : valueOptions(info, engine, isNewRow, value);
   const placeholder = expr ?? (value === null ? 'null' : '');
   // ENUM columns pick from their values (SET holds several, so it keeps the text field)
-  const choices = /^\s*enum\s*\(/i.test(info.type) ? enumValues(info.type) : null;
-  const canExpand = canOpenInEditor(info.type);
-  const [expanded, setExpanded] = useState(false);
+  const choices = enumChoices(info.type);
+  const canExpand = !!onOpenEditor && canOpenInEditor(info.type) && !preview;
+  // a preview can't be typed over: the text would replace the bytes
+  const textReadOnly = readOnly || preview;
+  const previewTitle = preview ? 'Binary data: only a preview is loaded. Set NULL or load a file to replace it.' : undefined;
 
   const choose = async (o: ValueOption) => {
     setMenu(null);
@@ -215,7 +222,7 @@ function Field({ name, info, foreignKey, edited, engine, isNewRow, value, readOn
           <EnumField
             name={name}
             choices={choices}
-            specials={options.flatMap((o) => (o.kind === 'null' || o.kind === 'default' ? [o.kind] : []))}
+            specials={specialValues(options)}
             value={value}
             placeholder={placeholder}
             className={inputClass}
@@ -225,10 +232,11 @@ function Field({ name, info, foreignKey, edited, engine, isNewRow, value, readOn
           <GrowingTextarea
             className={inputClass}
             // the whole value, up to the visible height of the panel: only very large values scroll inside the field
-            maxHeight={(el) => (el.closest<HTMLElement>('[data-row-fields]')?.clientHeight ?? 400) - 12}
+            scroller={scroller}
             value={draft}
             placeholder={placeholder}
-            readOnly={readOnly}
+            readOnly={textReadOnly}
+            title={previewTitle}
             onChange={(e) => setDraft(e.target.value)}
             onBlur={commit}
           />
@@ -237,7 +245,8 @@ function Field({ name, info, foreignKey, edited, engine, isNewRow, value, readOn
             className={cx(inputClass, 'h-7')}
             value={draft}
             placeholder={placeholder}
-            readOnly={readOnly}
+            readOnly={textReadOnly}
+            title={previewTitle}
             onChange={(e) => setDraft(e.target.value)}
             onBlur={commit}
             onKeyDown={(e) => {
@@ -249,7 +258,8 @@ function Field({ name, info, foreignKey, edited, engine, isNewRow, value, readOn
         {canExpand && (
           <button
             className="icon-btn mt-0.5 h-6 w-6 shrink-0 opacity-0 group-hover:opacity-100 focus:opacity-100"
-            onClick={() => setExpanded(true)}
+            // the field's own text is committed on blur, before this click: the editor opens on it
+            onClick={onOpenEditor}
             title="Open in editor"
             aria-label={`Open ${name} in editor`}
             data-testid="field-expand"
@@ -272,21 +282,6 @@ function Field({ name, info, foreignKey, edited, engine, isNewRow, value, readOn
           </button>
         )}
       </div>
-      {expanded &&
-        createPortal(
-          <ValueEditor
-            name={name}
-            type={info.type}
-            value={draft}
-            readOnly={readOnly}
-            onApply={(t) => {
-              setDraft(t);
-              if (t !== text || ((value === null || expr) && t !== '')) onCommit(t);
-            }}
-            onClose={() => setExpanded(false)}
-          />,
-          document.body,
-        )}
       {menu &&
         createPortal(
           <div
