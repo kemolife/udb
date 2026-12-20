@@ -1,6 +1,7 @@
 import type { SchemaSnapshot, SchemaTable } from './schemaDiff';
 import type { VirtualKey } from './virtualKeys';
 import type {
+  Cell,
   ChangeSet,
   ChatConnection,
   ChatEvent,
@@ -77,7 +78,7 @@ export const api = {
     call<number>('apply_changes', { id, database, table, changes }),
   cancelQuery: (id: string, owner?: string) => call<boolean>('cancel_query', { id, owner }),
   /** most common values of a column (filter suggestions); empty when the server is slow */
-  commonValues: (id: string, database: string | null, table: string, column: string) => call<(string | number | null)[]>('common_values', { id, database, table, column }),
+  commonValues: (id: string, database: string | null, table: string, column: string) => call<Cell[]>('common_values', { id, database, table, column }),
   listVirtualKeys: (connectionId: string, database: string | null) => call<VirtualKey[]>('list_virtual_keys', { connectionId, database }),
   saveVirtualKey: (key: Omit<VirtualKey, 'id'> & { id?: string }) => call<VirtualKey>('save_virtual_key', { id: '', ...key }),
   deleteVirtualKey: (id: string) => call<null>('delete_virtual_key', { id }),

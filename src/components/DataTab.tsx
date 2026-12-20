@@ -20,7 +20,7 @@ import { columnMeta } from '../lib/columns';
 import { textCellEdit } from '../lib/cellEdit';
 import { canOpenInEditor, fieldInfos, specialValues, valueOptions, type SpecialValue } from '../lib/fieldValues';
 import { exportRows } from '../lib/export';
-import { compileFilter, ruleForCell, type FilterRule } from '../lib/filters';
+import { compileFilter, ruleForCell, suggestionText, type FilterRule } from '../lib/filters';
 import { structureWithKeys } from '../lib/virtualKeys';
 import { useReferencing, useSchema, useVirtualKeys } from '../store/schema';
 import type { Relation } from '../lib/diagram';
@@ -116,6 +116,8 @@ export default function DataTab({ tab, active }: { tab: TableTab; active: boolea
       if (seq !== loadSeq.current) return;
       setResult(res);
       setSelectedRows([]);
+      // the editor knows its cell by row index only: on a new page that row is another record
+      setEditorCell(null);
       gridRef.current?.clearSelection();
       // total in the background; large tables can take a moment
       const key = `${id}/${database ?? ''}/${tab.table}`;
@@ -421,7 +423,7 @@ export default function DataTab({ tab, active }: { tab: TableTab; active: boolea
   };
 
   const suggestValues = useCallback(
-    async (column: string) => (await api.commonValues(id, database, tab.table, column)).filter((v) => v !== null).map(String),
+    async (column: string) => (await api.commonValues(id, database, tab.table, column)).map(suggestionText).filter((v) => v !== null),
     [id, database, tab.table],
   );
 

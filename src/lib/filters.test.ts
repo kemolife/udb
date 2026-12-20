@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { RAW_SQL, binaryLiteral, compileFilter, hexLiteral, newRule, ruleCondition, ruleForCell, ruleForValue, stringLiteral, type FilterRule } from './filters';
+import { RAW_SQL, binaryLiteral, compileFilter, hexLiteral, newRule, ruleCondition, ruleForCell, ruleForValue, stringLiteral, suggestionText, type FilterRule } from './filters';
 
 const rule = (column: string, op: FilterRule['op'], value = '', extra: Partial<FilterRule> = {}): FilterRule => ({ ...newRule(column, op, value), ...extra });
 const types = { id: 'bigint unsigned', name: 'varchar(255)', price: 'decimal(10,2)' };
@@ -71,5 +71,7 @@ describe('filter rules', () => {
     expect(binaryLiteral({ $preview: '0xCAF', complete: true })).toBeNull();
     expect(binaryLiteral({ $preview: '0xCAFE…', complete: true })).toBeNull();
     expect(ruleCondition(ruleForCell('id', 7)!, 'sqlite', types)).toBe('"id" = 7');
+    // value suggestions: binary data as its hex, never "[object Object]"; a preview cut short can't match, so none
+    expect([null, 'a', 7, true, { $preview: '0xCAFE', complete: true }, { $preview: '0xCA…', complete: false }].map(suggestionText)).toEqual([null, 'a', '7', 'true', '0xCAFE', null]);
   });
 });

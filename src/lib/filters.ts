@@ -182,6 +182,16 @@ export function ruleLabel(rule: FilterRule): { column: string; op: string; value
   return { column: rule.column, op: rule.op, value: rule.value };
 }
 
+/**
+ * A column's common value as a filter suggestion: binary data as its `0x…` hex (on a binary column, = compares it as
+ * bytes); null for NULL, and for a preview cut short, which matches nothing as text or as bytes.
+ */
+export function suggestionText(v: Cell): string | null {
+  if (v === null) return null;
+  if (isPreview(v)) return v.complete ? v.$preview : null;
+  return isSqlExpr(v) ? v.$expr : String(v);
+}
+
 /** Rule that matches a cell value exactly (filter by value). Binary previews go through `ruleForCell`. */
 export function ruleForValue(column: string, value: Exclude<Cell, BinaryPreview>, negate = false): FilterRule {
   if (value === null) return newRule(column, negate ? 'IS NOT NULL' : 'IS NULL');
