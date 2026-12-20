@@ -40,6 +40,8 @@ export interface FilterRule {
   value: string;
   /** second value of BETWEEN */
   value2?: string;
+  /** `value` is binary data as `0x` and hex: = and <> compare it as bytes (`X'…'`), never as that text */
+  binary?: boolean;
 }
 
 let ruleSeq = 0;
@@ -103,6 +105,11 @@ export function ruleCondition(rule: FilterRule, engine: Engine, columnTypes: Rec
       .map((x) => x.trim())
       .filter((x) => x !== '')
       .map(lit);
+  if (rule.binary && (rule.op === '=' || rule.op === '<>')) {
+    // only whole hex bytes reach the SQL; anything else filters nothing
+    const bytes = binaryLiteral({ $preview: rule.value.trim(), complete: true });
+    return bytes && `${col} ${rule.op} ${bytes}`;
+  }
   switch (rule.op) {
     case 'IS NULL':
     case 'IS NOT NULL':
@@ -161,12 +168,11 @@ export function ruleForValue(column: string, value: Exclude<Cell, BinaryPreview>
 }
 
 /**
- * Rule that matches any cell value exactly (foreign key jumps). A complete binary preview matches as a hex literal,
- * written as an SQL condition since a rule's value is compared as text; null for a preview cut short, whose bytes
- * aren't loaded.
+ * Rule that matches any cell value exactly (foreign key jumps). A complete binary preview makes a binary rule on the
+ * column (compared as bytes, and edited or negated like any rule); null for a preview cut short, whose bytes aren't
+ * loaded.
  */
-export function ruleForCell(engine: Engine, column: string, value: Cell): FilterRule | null {
+export function ruleForCell(column: string, value: Cell): FilterRule | null {
   if (!isPreview(value)) return ruleForValue(column, value);
-  const lit = binaryLiteral(value);
-  return lit ? newRule(RAW_SQL, '=', `${quoteIdent(engine, column)} = ${lit}`) : null;
+  return binaryLiteral(value) ? { ...newRule(column, '=', value.$preview), binary: true } : null;
 }

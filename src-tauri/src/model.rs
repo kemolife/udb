@@ -270,8 +270,9 @@ pub struct ChangeSet {
     pub deletes: Vec<RowValues>,
 }
 
-#[derive(Debug, Clone, Serialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
+/// Never sent to the frontend (the review dialog gets `sqlgen::preview_sql` text), so it has no Serialize: bytes
+/// can't go out as a list of numbers
+#[derive(Debug, Clone, PartialEq)]
 pub struct SqlStatement {
     pub sql: String,
     pub params: Vec<Param>,
@@ -279,8 +280,7 @@ pub struct SqlStatement {
 
 /// A bound parameter: a scalar, or bytes from a complete binary preview. It has no object or list variant, so
 /// sqlgen has to refuse those before anything reaches a driver.
-#[derive(Debug, Clone, Serialize, PartialEq)]
-#[serde(untagged)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Param {
     Null,
     Bool(bool),

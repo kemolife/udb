@@ -22,7 +22,13 @@ export interface BinaryPreview {
 export type Cell = string | number | boolean | null | SqlExpr | BinaryPreview;
 
 export const isSqlExpr = (v: unknown): v is SqlExpr => typeof v === 'object' && v !== null && '$expr' in v;
-export const isPreview = (v: unknown): v is BinaryPreview => typeof v === 'object' && v !== null && '$preview' in v;
+/** A binary preview: the whole shape, so a loose object with a `$preview` key is never taken for one */
+export const isPreview = (v: unknown): v is BinaryPreview =>
+  typeof v === 'object' &&
+  v !== null &&
+  typeof (v as BinaryPreview).$preview === 'string' &&
+  (v as BinaryPreview).$preview.startsWith('0x') &&
+  typeof (v as BinaryPreview).complete === 'boolean';
 
 export interface ConnectionConfig {
   id: string;

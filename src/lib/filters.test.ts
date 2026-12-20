@@ -45,14 +45,19 @@ describe('filter rules', () => {
     expect(ruleCondition(ruleForValue('name', null), 'mysql', types)).toBe('`name` IS NULL');
     expect(ruleCondition(ruleForValue('name', null, true), 'mysql', types)).toBe('`name` IS NOT NULL');
     // a foreign key jump on a binary key: the bytes as a hex literal, never the preview text
-    expect(ruleCondition(ruleForCell('mysql', 'id', { $preview: '0xCAFE', complete: true })!, 'mysql', types)).toBe("`id` = X'CAFE'");
-    expect(ruleForCell('mysql', 'id', { $preview: '0xCAFE…', complete: false })).toBeNull();
+    expect(ruleCondition(ruleForCell('id', { $preview: '0xCAFE', complete: true })!, 'mysql', types)).toBe("`id` = X'CAFE'");
+    expect(ruleForCell('id', { $preview: '0xCAFE…', complete: false })).toBeNull();
+    // a column rule, so its chip shows the column and it can be negated like the others
+    const rule = ruleForCell('id', { $preview: '0xCAFE', complete: true })!;
+    expect(rule).toMatchObject({ column: 'id', op: '=', value: '0xCAFE', binary: true });
+    expect(ruleCondition({ ...rule, op: '<>' }, 'sqlite', types)).toBe(`"id" <> X'CAFE'`);
+    expect(ruleCondition({ ...rule, value: "0xCA'--" }, 'mysql', types)).toBeNull();
     expect(binaryLiteral({ $preview: '0xcafe', complete: true })).toBe("X'cafe'");
     expect(binaryLiteral({ $preview: '0x', complete: true })).toBe("X''");
     // never anything but hex in the SQL, even with a wrong flag
     expect(binaryLiteral({ $preview: "0xCA'; DROP TABLE t; --", complete: true })).toBeNull();
     expect(binaryLiteral({ $preview: '0xCAF', complete: true })).toBeNull();
     expect(binaryLiteral({ $preview: '0xCAFE…', complete: true })).toBeNull();
-    expect(ruleCondition(ruleForCell('sqlite', 'id', 7)!, 'sqlite', types)).toBe('"id" = 7');
+    expect(ruleCondition(ruleForCell('id', 7)!, 'sqlite', types)).toBe('"id" = 7');
   });
 });

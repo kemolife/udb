@@ -432,7 +432,7 @@ export default function DataTab({ tab, active }: { tab: TableTab; active: boolea
     const col = columns.findIndex((c) => c.name === r.toColumns[0]);
     const value = col >= 0 ? getValue(row, col) : null;
     if (value === null) return;
-    const rule = ruleForCell(session.config.engine, r.fromColumns[0], value);
+    const rule = ruleForCell(r.fromColumns[0], value);
     if (!rule) return toast(TOO_LONG_TO_FIND, 'error');
     openTable(r.from, 'table', 'data', { filters: [rule] });
   };
@@ -442,7 +442,7 @@ export default function DataTab({ tab, active }: { tab: TableTab; active: boolea
     const fk = meta?.[col]?.foreignKey;
     const value = getValue(row, col);
     if (!fk || value === null) return;
-    const rule = ruleForCell(session.config.engine, fk.column, value);
+    const rule = ruleForCell(fk.column, value);
     if (!rule) return toast(TOO_LONG_TO_FIND, 'error');
     if (sameTab && pending && !(await confirmDialog(`Discard ${pending} unsaved change${pending > 1 ? 's' : ''}?`))) return;
     openTable(fk.table, 'table', 'data', { filters: [rule], replaceTabId: sameTab ? tab.id : undefined });

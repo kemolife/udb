@@ -181,7 +181,8 @@ function Field({ name, info, foreignKey, edited, engine, isNewRow, value, readOn
   const commit = () => {
     if (draft !== text || ((value === null || expr) && draft !== '')) onCommit(draft);
   };
-  const options = readOnly ? [] : valueOptions(info, engine, isNewRow, value);
+  // built once per loaded value (it changes on commit, not while typing): the JSON check parses the whole value
+  const options = useMemo(() => (readOnly ? [] : valueOptions(info, engine, isNewRow, value)), [readOnly, info, engine, isNewRow, value]);
   const placeholder = expr ?? (value === null ? 'null' : '');
   // ENUM columns pick from their values (SET holds several, so it keeps the text field)
   const choices = enumChoices(info.type);
