@@ -480,7 +480,14 @@ const DataGrid = forwardRef<DataGridHandle, DataGridProps>(function DataGrid(pro
   // ENUM cells edit with a list of their values instead of a text box
   const provideEditor = useCallback<ProvideEditorCallback<GridCell>>((cell) => {
     if (cell.kind !== GridCellKind.Text || !(cell as EnumTextCell).enumChoices) return undefined;
-    // the list draws its own box at the cell (see EnumCellEditor); the grid's editor box stays empty and unstyled
+    // the list draws its own box at the cell (see EnumCellEditor); the grid's editor box stays empty and unstyled.
+    // Why not a CustomCell or DropdownCell from @glideapps/glide-data-grid-cells (checked against 6.0.3):
+    // - a list taller than one row can't fit in the editor box, which is clipped to the cell; DropdownCell portals
+    //   its react-select menu and marks it `click-outside-ignore` too, the same as EnumList does here
+    // - its values are plain strings, so DEFAULT would need a sentinel string that an ENUM value could also hold
+    // - it would bring react-select, a second list with its own look, next to the row panel's EnumList
+    // - a custom cell kind would change what every other cell path reads (drawing NULL, copy, paste, edits)
+    // `as never`: the callback is typed for any GridCell, and this editor only takes the EnumTextCell checked above.
     return { editor: EnumCellEditor as never, disablePadding: true, disableStyling: true, styleOverride: { pointerEvents: 'none', opacity: 0 } };
   }, []);
 

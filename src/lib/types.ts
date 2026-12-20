@@ -113,7 +113,8 @@ export interface QueryResult {
   statement: string | null;
   /** the statement failed: a script keeps the results before it and stops here */
   error?: string;
-  /** cells holding only a `0x…` preview of binary data, as [row, column]: never written back as text */
+  /** cells holding only a `0x…` preview of binary data, as [row, column]: never written back as text.
+   * Temporary: previews are to be marked in the cell value itself, so don't build on this list. */
   previews?: [number, number][];
 }
 

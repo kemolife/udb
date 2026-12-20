@@ -185,6 +185,12 @@ export default function DataTab({ tab, active }: { tab: TableTab; active: boolea
   );
   const onlyKeys = () => setHidden(columnChoices.filter((c) => !c.key).map((c) => c.name));
   const editable = tab.objectKind === 'table' && pkColumns.length > 0 && !!result && pkColumns.every((pk) => columns.some((c) => c.name === pk));
+  /** Why the rows can't be edited, for the toolbar and the value editor; null while that isn't known yet (no result or structure) */
+  const readOnlyReason =
+    tab.objectKind === 'view' ? 'View · read-only'
+    : editable || !result || !structure ? null
+    : pkColumns.length === 0 ? 'Read-only · no primary key'
+    : 'Read-only · primary key not in the result';
   const loadedCount = result?.rows.length ?? 0;
   const rowCount = loadedCount + changes.inserts.length;
 
@@ -587,8 +593,7 @@ export default function DataTab({ tab, active }: { tab: TableTab; active: boolea
               </button>
             </>
           )}
-          {!editable && result && tab.objectKind === 'table' && structure && <span className="ml-1 whitespace-nowrap text-[11.5px] text-ink-3">Read-only · no primary key</span>}
-          {tab.objectKind === 'view' && <span className="ml-1 whitespace-nowrap text-[11.5px] text-ink-3">View · read-only</span>}
+          {readOnlyReason && <span className="ml-1 whitespace-nowrap text-[11.5px] text-ink-3">{readOnlyReason}</span>}
 
           {/* the count takes the free middle space and is cut (…) instead of drawing over the buttons */}
           <div className="flex min-w-0 flex-1 justify-center px-2">
@@ -709,18 +714,14 @@ export default function DataTab({ tab, active }: { tab: TableTab; active: boolea
 
       {editorCell && columns[editorCell.col] && (() => {
         const value = getValue(editorCell.row, editorCell.col);
-        const readOnlyReason =
-          tab.objectKind !== 'table' ? 'Read only: a view'
-          : !editable ? 'Read only: no primary key'
-          : getRowState(editorCell.row) === 'deleted' ? 'Read only: row marked for deletion'
-          : undefined;
+        const deleted = getRowState(editorCell.row) === 'deleted';
         return (
           <ValueEditor
             name={columns[editorCell.col].name}
             type={fields[editorCell.col].type}
             value={value === null || isSqlExpr(value) ? '' : String(value)}
-            readOnly={readOnlyReason !== undefined}
-            readOnlyReason={readOnlyReason}
+            readOnly={!editable || deleted}
+            readOnlyReason={readOnlyReason ?? (deleted ? 'Read-only · row marked for deletion' : undefined)}
             onApply={(text) => editCell(editorCell.row, editorCell.col, text)}
             onClose={() => setEditorCell(null)}
           />

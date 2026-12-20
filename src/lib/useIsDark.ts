@@ -1,18 +1,18 @@
-import { useEffect, useState } from 'react';
+import { useSyncExternalStore } from 'react';
 import { useApp } from '../store/app';
 
 const QUERY = '(prefers-color-scheme: dark)';
 
+function subscribe(onChange: () => void) {
+  const mq = window.matchMedia?.(QUERY);
+  mq?.addEventListener('change', onChange);
+  return () => mq?.removeEventListener('change', onChange);
+}
+const systemDarkNow = () => window.matchMedia?.(QUERY).matches ?? false;
+
 /** Whether the OS is in dark mode now; follows the switch while the app runs. */
 export function useSystemDark(): boolean {
-  const [dark, setDark] = useState(() => window.matchMedia?.(QUERY).matches ?? false);
-  useEffect(() => {
-    const mq = window.matchMedia?.(QUERY);
-    const fn = (e: MediaQueryListEvent) => setDark(e.matches);
-    mq?.addEventListener('change', fn);
-    return () => mq?.removeEventListener('change', fn);
-  }, []);
-  return dark;
+  return useSyncExternalStore(subscribe, systemDarkNow);
 }
 
 /** Whether the app shows its dark theme now (for widgets like CodeMirror that take light/dark): the chosen theme, or the OS's for System. */

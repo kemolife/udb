@@ -54,7 +54,10 @@ export default function GrowingTextarea({ value, minLines = 2, maxLines = 12, sc
 
   /** the latest `fit`, for the listeners set up once below (it reads `scroller`, which can arrive a render late) */
   const fitRef = useRef(fit);
-  fitRef.current = fit;
+  // before the effects below, so they and the listeners call this render's `fit`
+  useLayoutEffect(() => {
+    fitRef.current = fit;
+  });
 
   // the scroller arrives a render later than the field (a parent's ref is set after its children's effects)
   useLayoutEffect(() => fitRef.current(), [value, minLines, maxLines, scroller]);
