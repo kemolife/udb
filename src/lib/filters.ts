@@ -57,6 +57,15 @@ export function stringLiteral(engine: Engine, s: string): string {
   return `'${body}'`;
 }
 
+/**
+ * The hex literal (`X'CAFE'`, read as bytes by both engines) for a binary preview that holds every byte; null for one
+ * cut short, and for any preview text that isn't `0x` and hex, so nothing else ever reaches the SQL.
+ */
+export function binaryLiteral(v: BinaryPreview): string | null {
+  const m = /^0x((?:[0-9a-f]{2})*)$/i.exec(v.$preview);
+  return v.complete && m ? `X'${m[1]}'` : null;
+}
+
 /** SQL literal for a cell value. Binary previews are left to the caller: they aren't a value to write as such. */
 export function cellLiteral(engine: Engine, v: Exclude<Cell, BinaryPreview>): string {
   if (v === null) return 'NULL';
@@ -158,5 +167,6 @@ export function ruleForValue(column: string, value: Exclude<Cell, BinaryPreview>
  */
 export function ruleForCell(engine: Engine, column: string, value: Cell): FilterRule | null {
   if (!isPreview(value)) return ruleForValue(column, value);
-  return value.complete ? newRule(RAW_SQL, '=', `${quoteIdent(engine, column)} = X'${value.$preview.slice(2)}'`) : null;
+  const lit = binaryLiteral(value);
+  return lit ? newRule(RAW_SQL, '=', `${quoteIdent(engine, column)} = ${lit}`) : null;
 }

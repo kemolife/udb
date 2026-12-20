@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { RAW_SQL, compileFilter, newRule, ruleCondition, ruleForCell, ruleForValue, stringLiteral, type FilterRule } from './filters';
+import { RAW_SQL, binaryLiteral, compileFilter, newRule, ruleCondition, ruleForCell, ruleForValue, stringLiteral, type FilterRule } from './filters';
 
 const rule = (column: string, op: FilterRule['op'], value = '', extra: Partial<FilterRule> = {}): FilterRule => ({ ...newRule(column, op, value), ...extra });
 const types = { id: 'bigint unsigned', name: 'varchar(255)', price: 'decimal(10,2)' };
@@ -47,6 +47,12 @@ describe('filter rules', () => {
     // a foreign key jump on a binary key: the bytes as a hex literal, never the preview text
     expect(ruleCondition(ruleForCell('mysql', 'id', { $preview: '0xCAFE', complete: true })!, 'mysql', types)).toBe("`id` = X'CAFE'");
     expect(ruleForCell('mysql', 'id', { $preview: '0xCAFE…', complete: false })).toBeNull();
+    expect(binaryLiteral({ $preview: '0xcafe', complete: true })).toBe("X'cafe'");
+    expect(binaryLiteral({ $preview: '0x', complete: true })).toBe("X''");
+    // never anything but hex in the SQL, even with a wrong flag
+    expect(binaryLiteral({ $preview: "0xCA'; DROP TABLE t; --", complete: true })).toBeNull();
+    expect(binaryLiteral({ $preview: '0xCAF', complete: true })).toBeNull();
+    expect(binaryLiteral({ $preview: '0xCAFE…', complete: true })).toBeNull();
     expect(ruleCondition(ruleForCell('sqlite', 'id', 7)!, 'sqlite', types)).toBe('"id" = 7');
   });
 });

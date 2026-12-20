@@ -270,6 +270,22 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn json_comes_back_as_text_even_when_shaped_like_a_preview() {
+        let Some((s, db)) = session().await else {
+            eprintln!("ROWLINE_TEST_MYSQL not set, skipping");
+            return;
+        };
+        // the app reads any object in a cell as a binary preview, so JSON must never come back as an object
+        let t = "rowline_t_jsondoc";
+        s.execute(Some(&db), &format!(r#"DROP TABLE IF EXISTS {t}; CREATE TABLE {t} (data JSON); INSERT INTO {t} VALUES ('{{"$preview": "0xCAFE", "complete": true}}')"#), 10)
+            .await
+            .unwrap();
+        let cell = s.execute(Some(&db), &format!("SELECT data FROM {t}"), 10).await.unwrap()[0].rows[0][0].clone();
+        assert!(cell.is_string(), "JSON column came back as {cell}");
+        s.execute(Some(&db), &format!("DROP TABLE {t}"), 10).await.unwrap();
+    }
+
+    #[tokio::test]
     async fn a_padded_binary_key_saves_through_its_complete_preview() {
         let Some((s, db)) = session().await else {
             eprintln!("ROWLINE_TEST_MYSQL not set, skipping");

@@ -493,6 +493,17 @@ mod tests {
     }
 
     #[test]
+    fn json_comes_back_as_text_even_when_shaped_like_a_preview() {
+        // the app reads any object in a cell as a binary preview, so JSON must never come back as an object
+        let doc = r#"{"$preview": "0xCAFE", "complete": true}"#;
+        let c = Connection::open_in_memory().unwrap();
+        c.execute("CREATE TABLE docs (data JSON)", []).unwrap();
+        c.execute("INSERT INTO docs VALUES (?1)", [doc]).unwrap();
+        let r = run_query(&c, "SELECT data, json(data) FROM docs", &[], 10).unwrap();
+        assert_eq!(r.rows, vec![vec![json!(doc), json!(r#"{"$preview":"0xCAFE","complete":true}"#)]]);
+    }
+
+    #[test]
     fn a_long_blob_is_a_preview_cut_short() {
         let long = preview_value(&[0xAB; BLOB_PREVIEW_BYTES + 1]);
         assert_eq!(long["complete"], json!(false));

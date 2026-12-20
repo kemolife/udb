@@ -1,5 +1,5 @@
 import { api, isTauri } from './api';
-import { cellLiteral, quoteIdent } from './filters';
+import { binaryLiteral, cellLiteral, quoteIdent } from './filters';
 import { isPreview, isSqlExpr, type Cell, type Engine, type ResultColumn } from './types';
 
 export type ExportFormat = 'csv' | 'tsv' | 'json' | 'markdown' | 'sql' | 'text';
@@ -56,9 +56,12 @@ function sqlInsert(columns: ResultColumn[], rows: Cell[][], table: string, engin
   let nulled = 0;
   const value = (v: Cell) => {
     if (!isPreview(v)) return cellLiteral(engine, v);
-    if (v.complete) return `X'${v.$preview.slice(2)}'`;
+    const lit = binaryLiteral(v);
+    if (lit) return lit;
     nulled++;
-    return `NULL /* binary value too long to export: ${v.$preview} */`;
+    // the preview goes into the comment only as hex, so it can't end the comment
+    const shown = /^0x[0-9a-f]*…?$/i.test(v.$preview) ? `: ${v.$preview}` : '';
+    return `NULL /* binary value too long to export${shown} */`;
   };
   const cols = columns.map((c) => quoteIdent(engine, c.name)).join(', ');
   const out: string[] = [];
