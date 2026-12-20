@@ -51,7 +51,7 @@ export interface Scroller {
  */
 export default function GrowingTextarea({ value, minLines = 2, maxLines = 12, scroller, className, ...rest }: Props) {
   const ref = useRef<HTMLTextAreaElement>(null);
-  /** the height this component set last; a different height after a pointer on the field came from dragging the corner */
+  /** the height this component set last */
   const auto = useRef<number | null>(null);
   const handSized = useRef(false);
   /** padding and border, measured once per className (they come from it), so typing skips a style read */
@@ -115,16 +115,18 @@ export default function GrowingTextarea({ value, minLines = 2, maxLines = 12, sc
   }, []);
 
   /**
-   * A drag on the corner is the one way the height changes other than `fit`: after a pointer goes down on the field
-   * and comes up, a height other than the one `fit` set means it was dragged. A hidden tab or a late font never counts.
+   * A drag on the corner: the height changed between a pointer going down on the field and coming up. Comparing the
+   * press with itself, not with the height `fit` set, means a height that drifted some other way (a parent limiting
+   * it, a rounded cap) never turns a click in the text into a drag.
    */
   const onPointerDown = (e: PointerEvent<HTMLTextAreaElement>) => {
     rest.onPointerDown?.(e);
+    const before = e.currentTarget.offsetHeight;
     const up = () => {
       window.removeEventListener('pointerup', up, true);
       window.removeEventListener('pointercancel', up, true);
       const el = ref.current;
-      if (el && auto.current !== null && Math.abs(el.offsetHeight - auto.current) > 1) handSized.current = true;
+      if (el && Math.abs(el.offsetHeight - before) > 1) handSized.current = true;
     };
     window.addEventListener('pointerup', up, true);
     window.addEventListener('pointercancel', up, true);

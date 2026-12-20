@@ -101,22 +101,23 @@ it('keeps growing after its tab is hidden, and keeps a height dragged by hand', 
   render('ab');
   expect(el.style.height).toBe('200px');
 
-  // a click in the text leaves the height alone: it still grows
-  Object.defineProperty(el, 'offsetHeight', { configurable: true, get: () => 200 });
-  act(() => {
-    el.dispatchEvent(new Event('pointerdown', { bubbles: true }));
-    window.dispatchEvent(new Event('pointerup'));
-  });
+  // a click in the text, even with the height drifted from the one it set (a parent limiting it): it still grows
+  let height = 190;
+  Object.defineProperty(el, 'offsetHeight', { configurable: true, get: () => height });
+  const press = (dragTo?: number) =>
+    act(() => {
+      el.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+      if (dragTo !== undefined) height = dragTo;
+      window.dispatchEvent(new Event('pointerup'));
+    });
+  press();
   content = 300;
   render('abc');
   expect(el.style.height).toBe('300px');
 
   // dragging the corner to 150px: from then on it keeps that height
-  Object.defineProperty(el, 'offsetHeight', { configurable: true, get: () => 150 });
-  act(() => {
-    el.dispatchEvent(new Event('pointerdown', { bubbles: true }));
-    window.dispatchEvent(new Event('pointerup'));
-  });
+  height = 300;
+  press(150);
   el.style.height = '150px';
   content = 400;
   render('abcd');
