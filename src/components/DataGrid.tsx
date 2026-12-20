@@ -453,6 +453,20 @@ const DataGrid = forwardRef<DataGridHandle, DataGridProps>(function DataGrid(pro
     return cellStats(values);
   }, [selection, getValue]);
 
+  // a paste edits each cell on its own: its refused values make one message, after the last cell
+  const rejected = useRef<string[]>([]);
+  const rejectedLater = useCallback(
+    (message: string) => {
+      if (rejected.current.push(message) > 1) return;
+      queueMicrotask(() => {
+        const all = rejected.current;
+        rejected.current = [];
+        toast(all.length === 1 ? `Not pasted: ${all[0]}` : `Not pasted: ${all.length} values aren't in the column's list`, 'error');
+      });
+    },
+    [toast],
+  );
+
   const onCellEdited = useCallback(
     ([col, row]: Item, newValue: EditableGridCell) => {
       if (newValue.kind === GridCellKind.Boolean) {
@@ -461,10 +475,10 @@ const DataGrid = forwardRef<DataGridHandle, DataGridProps>(function DataGrid(pro
       }
       if (newValue.kind !== GridCellKind.Text) return;
       const edit = textCellEdit(newValue as EnumTextCell, getValue(row, col));
-      if (edit && 'rejected' in edit) toast(`Not pasted: ${edit.rejected}`, 'error');
+      if (edit && 'rejected' in edit) rejectedLater(edit.rejected);
       else if (edit) onEdit?.(row, col, edit.value);
     },
-    [onEdit, getValue, toast],
+    [onEdit, getValue, rejectedLater],
   );
 
   // ENUM cells edit with a list of their values instead of a text box

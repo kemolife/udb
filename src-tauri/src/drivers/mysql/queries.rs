@@ -108,7 +108,7 @@ impl MysqlSession {
         let mut tx = c.start_transaction(Default::default()).await?;
         let mut total = 0u64;
         for st in &statements {
-            let params: Vec<MyValue> = st.params.iter().map(json_to_mysql).collect();
+            let params = st.params.iter().map(json_to_mysql).collect::<AppResult<Vec<MyValue>>>()?;
             tx.exec_drop(st.sql.as_str(), params).await?;
             total += tx.affected_rows();
         }
@@ -251,6 +251,25 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_row_with_a_binary_key_saves_through_its_complete_preview() {
+        let Some((s, db)) = session().await else {
+            eprintln!("ROWLINE_TEST_MYSQL not set, skipping");
+            return;
+        };
+        let t = "rowline_t_binkey";
+        s.execute(Some(&db), &format!("DROP TABLE IF EXISTS {t}; CREATE TABLE {t} (id VARBINARY(16) PRIMARY KEY, note TEXT); INSERT INTO {t} VALUES (x'CAFE', 'old')"), 10)
+            .await
+            .unwrap();
+        let key = s.execute(Some(&db), &format!("SELECT id FROM {t}"), 10).await.unwrap()[0].rows[0][0].clone();
+        assert_eq!(key, json!({ "$preview": "0xCAFE", "complete": true }));
+        let changes: ChangeSet = serde_json::from_value(json!({ "updates": [{ "key": { "id": key }, "values": { "note": "new" } }] })).unwrap();
+        assert_eq!(s.apply_changes(Some(&db), t, changes).await.unwrap(), 1);
+        let row = s.execute(Some(&db), &format!("SELECT note, HEX(id) FROM {t}"), 10).await.unwrap()[0].rows[0].clone();
+        assert_eq!(row, vec![json!("new"), json!("CAFE")], "found by its bytes, and the key is still bytes");
+        s.execute(Some(&db), &format!("DROP TABLE {t}"), 10).await.unwrap();
+    }
+
+    #[tokio::test]
     async fn full_round_trip() {
         let Some((s, db)) = session().await else {
             eprintln!("ROWLINE_TEST_MYSQL not set, skipping");
@@ -292,7 +311,7 @@ mod tests {
         assert_eq!(r[2], json!("18446744073709551615"), "big unsigned stays exact as string");
         assert_eq!(r[3], json!("12.50"), "decimal stays exact as string");
         assert_eq!(r[4], json!("2001-02-03"));
-        assert_eq!(r[6], json!({ "$preview": "0xCAFE" }));
+        assert_eq!(r[6], json!({ "$preview": "0xCAFE", "complete": true }));
         assert_eq!(page.columns[6].type_name, "blob");
         assert_eq!(page.columns[7].type_name, "text");
         assert_eq!(s.count(PageRequest { filter: Some("price IS NULL".into()), ..req }).await.unwrap(), 1);

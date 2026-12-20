@@ -370,7 +370,7 @@ mod tests {
         assert!(out.contains("NULL") && out.ends_with("2 rows (more rows exist; use --limit or a narrower WHERE)\n"), "{out}");
         assert_eq!(render("query", &data, Format::Json), format!("{data}\n"));
         // binary data prints as its 0x… preview in a table or CSV, and stays marked in JSON
-        let data = json!({ "columns": ["raw"], "rows": [[{ "$preview": "0xCAFE" }]], "rowCount": 1, "truncated": false });
+        let data = json!({ "columns": ["raw"], "rows": [[{ "$preview": "0xCAFE", "complete": true }]], "rowCount": 1, "truncated": false });
         assert!(render("query", &data, Format::Table).contains("\n0xCAFE\n"));
         assert!(render("query", &data, Format::Csv).contains("\n0xCAFE"));
         assert_eq!(render("query", &data, Format::Json), format!("{data}\n"));

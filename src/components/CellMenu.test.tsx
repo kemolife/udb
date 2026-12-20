@@ -38,7 +38,7 @@ it('no "Open in editor…" for other columns', () => {
 });
 
 it('no filter by value on a binary preview: it is only the first bytes, as text', () => {
-  const { root, items } = mount(undefined, { $preview: '0xCAFE' });
+  const { root, items } = mount(undefined, { $preview: '0xCAFE', complete: true });
   const labels = items().map((b) => b.textContent);
   expect(labels.some((l) => l?.startsWith('Filter:'))).toBe(false);
   expect(labels).toContain('Copy value');

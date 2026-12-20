@@ -147,7 +147,7 @@ it('a TEXT field holding a blob preview cannot be typed over or opened in the ed
         structure={{ ...structure, columns: [{ name: 'body', dataType: 'TEXT', nullable: true, defaultValue: null, primaryKey: false, autoIncrement: false, comment: null }] }}
         row={0}
         selectedCount={1}
-        getValue={() => ({ $preview: '0xCAFE' })}
+        getValue={() => ({ $preview: '0xCAFE', complete: true })}
         rowState={null}
         editable
         engine="sqlite"

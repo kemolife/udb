@@ -63,11 +63,8 @@ export function cellLiteral(engine: Engine, v: Cell): string {
   if (typeof v === 'number') return String(v);
   if (typeof v === 'boolean') return v ? '1' : '0';
   if (isSqlExpr(v)) return v.$expr;
-  if (isPreview(v)) {
-    // the whole value when the preview isn't cut short: a hex literal, which both engines read as bytes
-    const hex = /^0x([0-9A-F]*)$/i.exec(v.$preview);
-    return hex ? `X'${hex[1]}'` : stringLiteral(engine, v.$preview);
-  }
+  // binary data: a hex literal (both engines read it as bytes) when the preview holds every byte, else no value at all
+  if (isPreview(v)) return v.complete ? `X'${v.$preview.slice(2)}'` : `NULL /* binary value too long to export: ${v.$preview} */`;
   return stringLiteral(engine, v);
 }
 

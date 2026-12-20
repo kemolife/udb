@@ -8,9 +8,11 @@ export type SqlKeyword = 'DEFAULT' | 'CURRENT_TIMESTAMP' | 'CURRENT_DATE' | 'CUR
 export interface SqlExpr {
   $expr: SqlKeyword;
 }
-/** Binary data as loaded: only the first bytes in hex (`0x…`), so it is never written back as the value */
+/** Binary data as loaded: its first bytes in hex (`0x…`), shown but never typed over. Saving writes it back as
+ * the bytes only when `complete` (the hex holds all of them); the backend refuses one cut short. */
 export interface BinaryPreview {
   $preview: string;
+  complete: boolean;
 }
 /** A cell value; `SqlExpr` only appears in unsaved edits */
 export type Cell = string | number | boolean | null | SqlExpr | BinaryPreview;

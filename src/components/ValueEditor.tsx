@@ -17,7 +17,8 @@ interface Props {
   readOnly: boolean;
   /** why the value can't be changed, shown in place of Apply */
   readOnlyReason?: string;
-  onApply: (text: string) => void;
+  /** puts the text into the row; a message when the value is refused, and the editor stays open with the text */
+  onApply: (text: string) => string | void;
   onClose: () => void;
 }
 
@@ -28,6 +29,8 @@ export default function ValueEditor({ name, type, value, readOnly, readOnlyReaso
   const [text, setText] = useState(value);
   const [mode, setMode] = useState(() => editorMode(type, value));
   const [wrap, setWrap] = useState(true);
+  const [refused, setRefused] = useState<string | null>(null);
+  useEffect(() => setRefused(null), [text]);
   const dirty = text !== value;
   const error = mode === 'json' ? jsonError(text) : null;
   const pretty = mode === 'json' ? prettyJson(text) : null;
@@ -39,8 +42,9 @@ export default function ValueEditor({ name, type, value, readOnly, readOnlyReaso
   const apply = useCallback(() => {
     const s = state.current;
     if (s.readOnly) return;
-    if (s.dirty) onApply(s.text);
-    onClose();
+    const message = s.dirty ? onApply(s.text) : undefined;
+    if (message) setRefused(message);
+    else onClose();
   }, [onApply, onClose]);
 
   const cancel = useCallback(async () => {
@@ -161,6 +165,7 @@ export default function ValueEditor({ name, type, value, readOnly, readOnlyReaso
           <div className="min-w-0 flex-1 truncate text-ink-3" data-testid="value-status">
             {lines} {lines === 1 ? 'line' : 'lines'} · {text.length} {text.length === 1 ? 'character' : 'characters'}
             {mode === 'json' && text.trim() !== '' && (error ? <span className="ml-2 text-danger">{error}</span> : <span> · valid JSON</span>)}
+            {refused && <span className="ml-2 text-danger" data-testid="value-refused">{refused}</span>}
           </div>
           {readOnly ? (
             <>

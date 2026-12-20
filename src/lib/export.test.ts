@@ -47,8 +47,8 @@ describe('export', () => {
 
 it('binary previews: their 0x… text in text formats, a hex literal in SQL when the preview is complete', () => {
   const c = [{ name: 'raw', typeName: 'blob' }];
-  const rows = [[{ $preview: '0xCAFE' }], [{ $preview: '0xCAFE…' }]];
+  const rows = [[{ $preview: '0xCAFE', complete: true }], [{ $preview: '0xCAFE…', complete: false }]];
   expect(toCsv(c, rows)).toBe('raw\n0xCAFE\n0xCAFE…\n');
   expect(toJson(c, rows.slice(0, 1))).toContain('"$preview": "0xCAFE"');
-  expect(toSqlInsert(c, rows, 't', 'mysql')).toContain("(X'CAFE'),\n  ('0xCAFE…')");
+  expect(toSqlInsert(c, rows, 't', 'mysql')).toContain("(X'CAFE'),\n  (NULL /* binary value too long to export: 0xCAFE… */)");
 });

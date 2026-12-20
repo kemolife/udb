@@ -100,11 +100,14 @@ fn key_condition(dialect: Dialect, key: &RowValues, params: &mut Vec<Value>) -> 
     Ok(parts.join(" AND "))
 }
 
-/// The bytes of a binary value loaded as `{"$preview": "0x…"}`, when the preview holds all of them
-/// (it ends in `…` when cut short). None for any other value.
+/// The bytes of a binary value loaded as `{"$preview": "0x…", "complete": true}`. None for a preview cut
+/// short, and for any other value.
 pub fn preview_bytes(v: &Value) -> Option<Vec<u8>> {
-    let p = v.as_object()?.get("$preview")?.as_str()?;
-    hex::decode(p.strip_prefix("0x")?).ok()
+    let obj = v.as_object()?;
+    if obj.get("complete") != Some(&Value::Bool(true)) {
+        return None;
+    }
+    hex::decode(obj.get("$preview")?.as_str()?.strip_prefix("0x")?).ok()
 }
 
 /// A value bound as a parameter: plain JSON, or a complete binary preview (written as its bytes).
@@ -427,13 +430,13 @@ mod tests {
         assert!(change_set_statements(Dialect::Sqlite, None, "t", &upd).is_err());
 
         // anything else is refused, never written into SQL
-        let full: ChangeSet = serde_json::from_value(json!({ "updates": [{ "key": {"id": {"$preview": "0xCAFE"}}, "values": {"raw": {"$preview": "0x00FF"}} }] })).unwrap();
+        let full: ChangeSet = serde_json::from_value(json!({ "updates": [{ "key": {"id": {"$preview": "0xCAFE", "complete": true}}, "values": {"raw": {"$preview": "0x00FF", "complete": true}} }] })).unwrap();
         let st = change_set_statements(Dialect::Sqlite, None, "t", &full).unwrap();
-        assert_eq!(st[0].params, vec![json!({"$preview": "0x00FF"}), json!({"$preview": "0xCAFE"})], "complete previews bind, as bytes in the drivers");
+        assert_eq!(st[0].params, vec![json!({"$preview": "0x00FF", "complete": true}), json!({"$preview": "0xCAFE", "complete": true})], "complete previews bind, as bytes in the drivers");
         assert_eq!(preview_bytes(&st[0].params[0]), Some(vec![0x00, 0xFF]));
-        let cut: ChangeSet = serde_json::from_value(json!({ "updates": [{ "key": {"id": 1}, "values": {"raw": {"$preview": "0xCAFE…"}} }] })).unwrap();
+        let cut: ChangeSet = serde_json::from_value(json!({ "updates": [{ "key": {"id": 1}, "values": {"raw": {"$preview": "0xCAFE…", "complete": false}} }] })).unwrap();
         assert!(change_set_statements(Dialect::Sqlite, None, "t", &cut).is_err(), "a preview cut short is never written");
-        let cut_key: ChangeSet = serde_json::from_value(json!({ "deletes": [{"id": {"$preview": "0xCAFE…"}}] })).unwrap();
+        let cut_key: ChangeSet = serde_json::from_value(json!({ "deletes": [{"id": {"$preview": "0xCAFE…", "complete": false}}] })).unwrap();
         assert!(change_set_statements(Dialect::Mysql, None, "t", &cut_key).is_err(), "nor used to find a row");
         let evil: ChangeSet = serde_json::from_value(json!({ "updates": [{ "key": {"id": 1}, "values": {"note": {"$expr": "1; DROP TABLE t"}} }] })).unwrap();
         assert!(change_set_statements(Dialect::Mysql, None, "t", &evil).unwrap_err().to_string().contains("Unsupported"));

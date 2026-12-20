@@ -722,7 +722,8 @@ export default function DataTab({ tab, active }: { tab: TableTab; active: boolea
             onApply={(text) => {
               // the grid's rule: e.g. leaving a NULL or DEFAULT cell empty keeps it
               const edit = textCellEdit({ data: text }, getValue(editorCell.row, editorCell.col));
-              if (edit && 'value' in edit) editCell(editorCell.row, editorCell.col, edit.value);
+              if (edit && 'rejected' in edit) return `Not applied: ${edit.rejected}`;
+              if (edit) editCell(editorCell.row, editorCell.col, edit.value);
             }}
             onClose={() => setEditorCell(null)}
           />

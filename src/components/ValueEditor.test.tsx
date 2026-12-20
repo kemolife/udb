@@ -101,3 +101,16 @@ it('with the focus outside the dialog, keys still do not reach the app; Escape t
   outside.remove();
   act(() => root.unmount());
 });
+
+it('a refused Apply keeps the editor open with the text and says why', () => {
+  const { root, q, view, type, onApply, onClose } = mount({ value: 'a', type: 'text' });
+  onApply.mockReturnValue('Not applied: not allowed');
+  type('b');
+  act(() => q('value-apply')!.click());
+  expect(onClose).not.toHaveBeenCalled();
+  expect(q('value-refused')!.textContent).toBe('Not applied: not allowed');
+  expect(view().state.doc.toString()).toBe('b');
+  type('bc');
+  expect(q('value-refused')).toBeNull();
+  act(() => root.unmount());
+});

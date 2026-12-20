@@ -330,7 +330,7 @@ impl SqliteSession {
             let tx = c.transaction()?;
             let mut total = 0u64;
             for st in &statements {
-                let params: Vec<rusqlite::types::Value> = st.params.iter().map(json_to_sqlite).collect();
+                let params = st.params.iter().map(json_to_sqlite).collect::<AppResult<Vec<_>>>()?;
                 total += tx.execute(&st.sql, rusqlite::params_from_iter(params))? as u64;
             }
             tx.commit()?;
@@ -412,10 +412,11 @@ pub(crate) fn sqlite_to_json(v: ValueRef) -> Value {
     }
 }
 
-/// Binary data as `{"$preview": "0x…"}`: the first bytes in hex, marked so that nothing writes the preview
-/// back as the value (the app makes such cells read-only as text)
+/// Binary data as `{"$preview": "0x…", "complete": bool}`: the first bytes in hex, marked so the preview text
+/// is never taken for the value (the app makes such cells read-only as text). `complete` says the hex holds
+/// every byte; only then can saving write it back as the bytes (see `sqlgen::preview_bytes`).
 pub(crate) fn preview_value(b: &[u8]) -> Value {
-    serde_json::json!({ "$preview": blob_preview(b) })
+    serde_json::json!({ "$preview": blob_preview(b), "complete": b.len() <= BLOB_PREVIEW_BYTES })
 }
 
 /// The first bytes of `b` in hex, `…` when there are more
@@ -425,16 +426,17 @@ pub(crate) fn blob_preview(b: &[u8]) -> String {
     format!("0x{}{}", hex::encode_upper(shown), more)
 }
 
-fn json_to_sqlite(v: &Value) -> rusqlite::types::Value {
+fn json_to_sqlite(v: &Value) -> AppResult<rusqlite::types::Value> {
     use rusqlite::types::Value as V;
-    match v {
+    Ok(match v {
         Value::Null => V::Null,
         Value::Bool(b) => V::Integer(*b as i64),
         Value::Number(n) => n.as_i64().map(V::Integer).unwrap_or_else(|| V::Real(n.as_f64().unwrap_or(0.0))),
         Value::String(s) => V::Text(s.clone()),
-        // a complete binary preview (sqlgen refuses any other object)
-        other => crate::sqlgen::preview_bytes(other).map(V::Blob).unwrap_or_else(|| V::Text(other.to_string())),
-    }
+        Value::Array(_) => V::Text(v.to_string()),
+        // a complete binary preview, as its bytes; anything else is refused, never written as JSON text
+        Value::Object(_) => V::Blob(crate::sqlgen::preview_bytes(v).ok_or_else(|| AppError::msg("Unsupported value: an object"))?),
+    })
 }
 
 #[cfg(test)]
@@ -494,7 +496,15 @@ mod tests {
         let c = Connection::open_in_memory().unwrap();
         c.execute_batch("CREATE TABLE notes (body TEXT); INSERT INTO notes VALUES ('plain'), (x'CAFE');").unwrap();
         let r = run_query(&c, "SELECT body FROM notes", &[], 10).unwrap();
-        assert_eq!(r.rows, vec![vec![json!("plain")], vec![json!({ "$preview": "0xCAFE" })]]);
+        assert_eq!(r.rows, vec![vec![json!("plain")], vec![json!({ "$preview": "0xCAFE", "complete": true })]]);
+    }
+
+    #[test]
+    fn a_long_blob_is_a_preview_cut_short() {
+        let long = preview_value(&[0xAB; BLOB_PREVIEW_BYTES + 1]);
+        assert_eq!(long["complete"], json!(false));
+        assert!(long["$preview"].as_str().unwrap().ends_with('…'));
+        assert_eq!(preview_value(&[0xAB; BLOB_PREVIEW_BYTES])["complete"], json!(true));
     }
 
     #[tokio::test]
@@ -502,7 +512,7 @@ mod tests {
         let (_d, s) = test_db().await;
         s.execute("CREATE TABLE bin (id BLOB PRIMARY KEY, note TEXT); INSERT INTO bin VALUES (x'CAFE', 'old')".into(), 10).await.unwrap();
         let key = s.execute("SELECT id FROM bin".into(), 10).await.unwrap()[0].rows[0][0].clone();
-        assert_eq!(key, json!({ "$preview": "0xCAFE" }));
+        assert_eq!(key, json!({ "$preview": "0xCAFE", "complete": true }));
         let changes: crate::model::ChangeSet = serde_json::from_value(json!({ "updates": [{ "key": { "id": key }, "values": { "note": "new" } }] })).unwrap();
         assert_eq!(s.apply_changes("bin".into(), changes).await.unwrap(), 1);
         let note = s.execute("SELECT note, hex(id) FROM bin".into(), 10).await.unwrap()[0].rows[0].clone();
@@ -516,7 +526,7 @@ mod tests {
         let page = s.select_page(req.clone()).await.unwrap();
         assert_eq!(page.rows.len(), 2);
         assert!(page.truncated);
-        assert_eq!(page.rows[0], vec![json!(1), json!("Ann"), json!("ann@x.io"), json!({ "$preview": "0xDEADBEEF" }), json!(1.5)]);
+        assert_eq!(page.rows[0], vec![json!(1), json!("Ann"), json!("ann@x.io"), json!({ "$preview": "0xDEADBEEF", "complete": true }), json!(1.5)]);
         assert_eq!(page.columns[3].type_name, "BLOB");
         let last = s.select_page(PageRequest { offset: 2, ..req.clone() }).await.unwrap();
         assert_eq!(last.rows.len(), 1);

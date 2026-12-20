@@ -88,8 +88,8 @@ describe('undo / redo', () => {
 });
 
 it('a preview set back to the loaded preview is no change', () => {
-  let c = setCell(emptyChanges(), key1, 'raw', null, { $preview: '0xCAFE' });
+  let c = setCell(emptyChanges(), key1, 'raw', null, { $preview: '0xCAFE', complete: true });
   expect(countChanges(c)).toBe(1);
-  c = setCell(c, key1, 'raw', { $preview: '0xCAFE' }, { $preview: '0xCAFE' });
+  c = setCell(c, key1, 'raw', { $preview: '0xCAFE', complete: true }, { $preview: '0xCAFE', complete: true });
   expect(countChanges(c)).toBe(0);
 });

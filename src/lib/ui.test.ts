@@ -26,5 +26,5 @@ describe('shortCount', () => {
 });
 
 it('formatCell shows a binary preview as its 0x… text', () => {
-  expect(formatCell({ $preview: '0xCAFE…' })).toBe('0xCAFE…');
+  expect(formatCell({ $preview: '0xCAFE…', complete: false })).toBe('0xCAFE…');
 });

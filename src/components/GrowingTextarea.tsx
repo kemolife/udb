@@ -44,6 +44,8 @@ export default function GrowingTextarea({ value, minLines = 2, maxLines = 12, sc
   /** the height this component set last; any other height came from dragging the corner */
   const auto = useRef<number | null>(null);
   const handSized = useRef(false);
+  /** padding and border, measured once per className (they come from it), so typing skips a style read */
+  const chrome = useRef<{ className: string | undefined; value: ReturnType<typeof chromeOf> } | null>(null);
 
   const fit = () => {
     const el = ref.current;
@@ -52,8 +54,9 @@ export default function GrowingTextarea({ value, minLines = 2, maxLines = 12, sc
     const box = scroller;
     const top = box?.scrollTop;
     el.style.height = 'auto';
-    const { chrome, border } = chromeOf(el);
-    const h = fitHeight(el.scrollHeight + border, linesHeight(minLines, chrome), box ? box.clientHeight - MARGIN : linesHeight(maxLines, chrome));
+    if (!chrome.current || chrome.current.className !== className) chrome.current = { className, value: chromeOf(el) };
+    const { chrome: pad, border } = chrome.current.value;
+    const h = fitHeight(el.scrollHeight + border, linesHeight(minLines, pad), box ? box.clientHeight - MARGIN : linesHeight(maxLines, pad));
     el.style.height = `${h}px`;
     if (box && top !== undefined) box.scrollTop = top;
     auto.current = h;
