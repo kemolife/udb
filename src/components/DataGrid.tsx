@@ -9,6 +9,7 @@ import {
   type GridColumn,
   type DataEditorRef,
   type GridSelection,
+  type ProvideEditorCallback,
   type Item,
   type Theme,
 } from '@glideapps/glide-data-grid';
@@ -17,6 +18,7 @@ import { boolValue, weekdayName, type ColumnMeta } from '../lib/columns';
 import { isSqlExpr, type Cell, type ResultColumn, type SortSpec } from '../lib/types';
 import { cellStats, formatCell, formatNumber, withAlpha } from '../lib/ui';
 import { useApp } from '../store/app';
+import { EnumCellEditor, type EnumSpecial, type EnumTextCell } from './EnumCellEditor';
 
 export type RowState = 'edited' | 'inserted' | 'deleted' | null;
 
@@ -29,7 +31,10 @@ export interface DataGridProps {
   getRowState?: (row: number) => RowState;
   isCellEdited?: (row: number, col: number) => boolean;
   editable?: boolean;
-  onEdit?: (row: number, col: number, value: string) => void;
+  /** a new value typed or picked; NULL and `{ $expr: 'DEFAULT' }` come from the ENUM list */
+  onEdit?: (row: number, col: number, value: Cell) => void;
+  /** NULL / DEFAULT offered in the list of an ENUM cell; none when left out */
+  enumSpecials?: (row: number, col: number) => EnumSpecial[];
   onSelectRows?: (rows: number[]) => void;
   sort?: SortSpec[];
   onHeaderClick?: (column: string) => void;
@@ -158,6 +163,8 @@ function textWidth(text: string, font: string): number {
 const PAD = 10;
 const ARROW = '↗';
 const ARROW_W = 16;
+/** room for the ▾ of ENUM cells */
+const ENUM_CHEVRON_W = 14;
 const BADGE_FONT = (ui: string) => `700 9px ${ui}`;
 
 /** Where the ↗ of a foreign key cell is drawn: before a right-aligned value, at the right edge otherwise */
@@ -166,7 +173,7 @@ function fkArrowX(rect: { x: number; width: number }, alignRight: boolean, value
 }
 
 const DataGrid = forwardRef<DataGridHandle, DataGridProps>(function DataGrid(props, ref) {
-  const { columns, meta, rowCount, getValue, getRowState, isCellEdited, editable, onEdit, onSelectRows, sort, onHeaderClick, onDeleteRows, onCellMenu, onHeaderMenu, onOpenForeignKey } = props;
+  const { columns, meta, rowCount, getValue, getRowState, isCellEdited, editable, onEdit, enumSpecials, onSelectRows, sort, onHeaderClick, onDeleteRows, onCellMenu, onHeaderMenu, onOpenForeignKey } = props;
   const themeKey = useThemeKey();
   const { theme, palette } = useGridTheme(themeKey);
   const [widths, setWidths] = useState<Record<string, number>>({});
@@ -228,6 +235,7 @@ const DataGrid = forwardRef<DataGridHandle, DataGridProps>(function DataGrid(pro
           let cw = textWidth(text, cellFont) + 2 * PAD + 4;
           if (m?.foreignKey && v !== null) cw += ARROW_W;
           if (m?.weekday && weekdayName(v)) cw += 34;
+          if (m?.enumChoices) cw += ENUM_CHEVRON_W;
           w = Math.max(w, cw);
         }
       return Math.round(Math.min(Math.max(w, 56), 380));
@@ -263,7 +271,7 @@ const DataGrid = forwardRef<DataGridHandle, DataGridProps>(function DataGrid(pro
       // DEFAULT / CURRENT_TIMESTAMP set from the row panel: shown faint, edited as an empty field
       const isExpr = isSqlExpr(value);
       const text = isNull ? NULL_MARK : formatCell(value);
-      return {
+      const cell: EnumTextCell = {
         kind: GridCellKind.Text,
         data: isNull || isExpr ? '' : text,
         displayData: text.length > 500 ? `${text.slice(0, 500)}…` : text,
@@ -281,8 +289,14 @@ const DataGrid = forwardRef<DataGridHandle, DataGridProps>(function DataGrid(pro
         contentAlign: alignRight(col, value) ? 'right' : undefined,
         cursor: fkHover === `${col},${row}` ? 'pointer' : undefined,
       };
+      if (m?.enumChoices?.length && !readonly) {
+        cell.enumChoices = m.enumChoices;
+        cell.enumSpecials = enumSpecials?.(row, col) ?? [];
+        cell.enumCurrent = isNull ? 'null' : isExpr && value.$expr.toUpperCase() === 'DEFAULT' ? 'default' : null;
+      }
+      return cell;
     },
-    [getValue, colMeta, getRowState, isCellEdited, editable, palette, alignRight, fkHover],
+    [getValue, colMeta, getRowState, isCellEdited, editable, palette, alignRight, fkHover, enumSpecials],
   );
 
   const getRowThemeOverride = useCallback(
@@ -311,6 +325,21 @@ const DataGrid = forwardRef<DataGridHandle, DataGridProps>(function DataGrid(pro
         }
         const m = colMeta(col);
         if (!m || cell.kind !== GridCellKind.Text) return;
+        if ((cell as EnumTextCell).enumChoices) {
+          // ▾ at the right edge: this cell is picked from a list of values
+          const cx = rect.x + rect.width - PAD - 4;
+          const cy = rect.y + rect.height / 2;
+          ctx.strokeStyle = palette.text3;
+          ctx.lineWidth = 1.5;
+          ctx.lineCap = 'round';
+          ctx.lineJoin = 'round';
+          ctx.beginPath();
+          ctx.moveTo(cx - 3.5, cy - 1.75);
+          ctx.lineTo(cx, cy + 1.75);
+          ctx.lineTo(cx + 3.5, cy - 1.75);
+          ctx.stroke();
+          return;
+        }
         const value = getValue(row, col);
         if (value === null || isSqlExpr(value)) return;
         const right = alignRight(col, value);
@@ -431,13 +460,30 @@ const DataGrid = forwardRef<DataGridHandle, DataGridProps>(function DataGrid(pro
         return;
       }
       if (newValue.kind !== GridCellKind.Text) return;
-      // opening the editor on NULL / DEFAULT and leaving it empty keeps the value
       const old = getValue(row, col);
+      // NULL / DEFAULT picked from an ENUM list
+      const picked = (newValue as EnumTextCell).enumPicked;
+      if (picked === 'null') {
+        if (old !== null) onEdit?.(row, col, null);
+        return;
+      }
+      if (picked === 'default') {
+        if (!(isSqlExpr(old) && old.$expr.toUpperCase() === 'DEFAULT')) onEdit?.(row, col, { $expr: 'DEFAULT' });
+        return;
+      }
+      // opening the editor on NULL / DEFAULT and leaving it empty keeps the value
       if (newValue.data === '' && (old === null || isSqlExpr(old))) return;
       onEdit?.(row, col, newValue.data);
     },
     [onEdit, getValue],
   );
+
+  // ENUM cells edit with a list of their values instead of a text box
+  const provideEditor = useCallback<ProvideEditorCallback<GridCell>>((cell) => {
+    if (cell.kind !== GridCellKind.Text || !(cell as EnumTextCell).enumChoices) return undefined;
+    // the list draws its own box at the cell (see EnumCellEditor); the grid's editor box stays empty and unstyled
+    return { editor: EnumCellEditor as never, disablePadding: true, disableStyling: true, styleOverride: { pointerEvents: 'none', opacity: 0 } };
+  }, []);
 
   const onSelectionChange = useCallback(
     (sel: GridSelection) => {
@@ -460,6 +506,7 @@ const DataGrid = forwardRef<DataGridHandle, DataGridProps>(function DataGrid(pro
         drawCell={drawCell}
         drawHeader={meta ? drawHeader : undefined}
         onCellEdited={editable ? onCellEdited : undefined}
+        provideEditor={provideEditor}
         gridSelection={selection}
         onGridSelectionChange={onSelectionChange}
         getCellsForSelection

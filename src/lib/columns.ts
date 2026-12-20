@@ -1,3 +1,4 @@
+import { enumValues } from './filters';
 import type { ColumnInfo, ResultColumn, TableStructure } from './types';
 
 /** How the grid shows a column: header badges, type hint and value style. */
@@ -12,6 +13,8 @@ export interface ColumnMeta {
   numeric: boolean;
   /** small integers 1–7 shown with a weekday name */
   weekday: boolean;
+  /** values of an ENUM column, picked from a list when editing; null for other types (SET included) */
+  enumChoices: string[] | null;
 }
 
 const NUMERIC = /int|decimal|numeric|float|double|real|year|serial/i;
@@ -48,6 +51,7 @@ export function columnMeta(columns: ResultColumn[], structure: TableStructure | 
       boolean,
       numeric,
       weekday: numeric && WEEKDAY_NAME.test(c.name),
+      enumChoices: /^\s*enum\s*\(/i.test(type) ? enumValues(type) : null,
     };
   });
 }

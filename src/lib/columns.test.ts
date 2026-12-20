@@ -30,6 +30,14 @@ describe('column display', () => {
     expect(meta[4]).toMatchObject({ numeric: false, foreignKey: null });
   });
 
+  it('lists the values of ENUM columns, not of SET or other types', () => {
+    const cols = [{ name: 'status', typeName: "enum('online','offline','deleted')" }, { name: 'tags', typeName: "set('a','b')" }, { name: 'note', typeName: 'text' }];
+    const meta = columnMeta(cols, null);
+    expect(meta[0].enumChoices).toEqual(['online', 'offline', 'deleted']);
+    expect(meta[1].enumChoices).toBeNull();
+    expect(meta[2].enumChoices).toBeNull();
+  });
+
   it('names weekdays and reads booleans', () => {
     expect(weekdayName(1)).toBe('Mon');
     expect(weekdayName('7')).toBe('Sun');

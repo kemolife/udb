@@ -17,6 +17,7 @@ import {
   type History,
 } from '../lib/changes';
 import { columnMeta } from '../lib/columns';
+import { valueOptions } from '../lib/fieldValues';
 import { exportRows } from '../lib/export';
 import { compileFilter, ruleForValue, type FilterRule } from '../lib/filters';
 import { structureWithKeys } from '../lib/virtualKeys';
@@ -28,6 +29,7 @@ import { MOD, cx, formatCount, matchKey } from '../lib/ui';
 import { useApp, type TableTab } from '../store/app';
 import { useWs, useWsActions } from '../store/workspace';
 import DataGrid, { type DataGridHandle, type RowState } from './DataGrid';
+import type { EnumSpecial } from './EnumCellEditor';
 import ReviewDialog from './ReviewDialog';
 import RowPanel from './RowPanel';
 import StructureView from './StructureView';
@@ -227,6 +229,19 @@ export default function DataTab({ tab, active }: { tab: TableTab; active: boolea
   );
 
   const gridGetValue = useCallback((row: number, col: number) => getValue(row, shownIdx[col] ?? -1), [getValue, shownIdx]);
+  // NULL / DEFAULT in the list of an ENUM cell: the same rules as the row panel's ⋯ menu
+  const enumSpecials = useCallback(
+    (row: number, col: number): EnumSpecial[] => {
+      const name = columns[shownIdx[col]]?.name;
+      const info = structure?.columns.find((c) => c.name === name);
+      if (!info) return [];
+      const field = { type: info.dataType, nullable: info.nullable, primaryKey: info.primaryKey, autoIncrement: info.autoIncrement, defaultValue: info.defaultValue };
+      return valueOptions(field, session.config.engine, getRowState(row) === 'inserted', getValue(row, shownIdx[col]))
+        .map((o) => o.kind)
+        .filter((k): k is EnumSpecial => k === 'null' || k === 'default');
+    },
+    [columns, shownIdx, structure, session.config.engine, getRowState, getValue],
+  );
   const gridIsCellEdited = useCallback((row: number, col: number) => isCellEdited(row, shownIdx[col] ?? -1), [isCellEdited, shownIdx]);
 
   const editCell = useCallback(
@@ -529,6 +544,7 @@ export default function DataTab({ tab, active }: { tab: TableTab; active: boolea
             isCellEdited={gridIsCellEdited}
             editable={editable}
             onEdit={(r, c, v) => editCell(r, shownIdx[c], v)}
+            enumSpecials={enumSpecials}
             onSelectRows={setSelectedRows}
             sort={sort}
             onHeaderClick={onHeaderClick}
