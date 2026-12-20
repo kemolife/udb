@@ -1,4 +1,4 @@
-import { isSqlExpr, type Cell, type Environment } from './types';
+import { isPreview, isSqlExpr, type Cell, type Environment } from './types';
 
 export const ENV_LABEL: Record<Environment, string> = { local: 'Local', dev: 'Dev', staging: 'Staging', prod: 'Production' };
 export const envColor = (env: Environment) => `var(--env-${env})`;
@@ -6,6 +6,7 @@ export const envColor = (env: Environment) => `var(--env-${env})`;
 export function formatCell(v: Cell): string {
   if (v === null) return 'NULL';
   if (isSqlExpr(v)) return v.$expr;
+  if (isPreview(v)) return v.$preview;
   if (typeof v === 'boolean') return v ? '1' : '0';
   return String(v);
 }

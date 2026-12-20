@@ -257,6 +257,8 @@ fn cell(v: &Value) -> String {
     match v {
         Value::Null => "NULL".into(),
         Value::String(s) => s.clone(),
+        // binary data: its `0x…` preview
+        Value::Object(o) if o.contains_key("$preview") => o["$preview"].as_str().unwrap_or_default().to_string(),
         other => other.to_string(),
     }
 }
@@ -366,6 +368,11 @@ mod tests {
         let data = json!({ "columns": ["n"], "rows": [[null], [2]], "rowCount": 2, "truncated": true });
         let out = render("query", &data, Format::Table);
         assert!(out.contains("NULL") && out.ends_with("2 rows (more rows exist; use --limit or a narrower WHERE)\n"), "{out}");
+        assert_eq!(render("query", &data, Format::Json), format!("{data}\n"));
+        // binary data prints as its 0x… preview in a table or CSV, and stays marked in JSON
+        let data = json!({ "columns": ["raw"], "rows": [[{ "$preview": "0xCAFE" }]], "rowCount": 1, "truncated": false });
+        assert!(render("query", &data, Format::Table).contains("\n0xCAFE\n"));
+        assert!(render("query", &data, Format::Csv).contains("\n0xCAFE"));
         assert_eq!(render("query", &data, Format::Json), format!("{data}\n"));
     }
 

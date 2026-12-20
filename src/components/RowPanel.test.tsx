@@ -147,13 +147,12 @@ it('a TEXT field holding a blob preview cannot be typed over or opened in the ed
         structure={{ ...structure, columns: [{ name: 'body', dataType: 'TEXT', nullable: true, defaultValue: null, primaryKey: false, autoIncrement: false, comment: null }] }}
         row={0}
         selectedCount={1}
-        getValue={() => '0xCAFE'}
+        getValue={() => ({ $preview: '0xCAFE' })}
         rowState={null}
         editable
         engine="sqlite"
         onChange={onChange}
         isEdited={() => false}
-        isPreview={() => true}
         rowLabel="id 1"
         pending={0}
         onSave={() => {}}
@@ -163,6 +162,7 @@ it('a TEXT field holding a blob preview cannot be typed over or opened in the ed
   );
   const input = host.querySelector<HTMLInputElement>('[data-testid="row-field"] input')!;
   expect(input.readOnly).toBe(true);
+  expect(input.value).toBe('0xCAFE');
   expect(input.title).toMatch(/only a preview/);
   expect(host.querySelector('[data-testid="field-expand"]')).toBeNull();
   act(() => host.querySelector<HTMLButtonElement>('[data-testid="field-menu"]')!.click());

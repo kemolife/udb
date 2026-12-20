@@ -15,7 +15,7 @@ import {
 } from '@glideapps/glide-data-grid';
 import { forwardRef, useCallback, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { boolValue, weekdayName, type ColumnMeta } from '../lib/columns';
-import { isSqlExpr, type Cell, type ResultColumn, type SortSpec } from '../lib/types';
+import { isPreview, isSqlExpr, type Cell, type ResultColumn, type SortSpec } from '../lib/types';
 import { cellStats, formatCell, formatNumber, withAlpha } from '../lib/ui';
 import { useSystemDark } from '../lib/useIsDark';
 import { useApp } from '../store/app';
@@ -37,7 +37,6 @@ export interface DataGridProps {
   /** a new value typed or picked; NULL and `{ $expr: 'DEFAULT' }` come from the ENUM list */
   onEdit?: (row: number, col: number, value: Cell) => void;
   /** the cell shows only a `0x…` preview of binary data: not editable as text */
-  isPreview?: (row: number, col: number) => boolean;
   /** NULL / DEFAULT offered in the list of an ENUM cell; none when left out */
   enumSpecials?: (row: number, col: number) => SpecialValue[];
   onSelectRows?: (rows: number[]) => void;
@@ -172,7 +171,7 @@ function fkArrowX(rect: { x: number; width: number }, alignRight: boolean, value
 }
 
 const DataGrid = forwardRef<DataGridHandle, DataGridProps>(function DataGrid(props, ref) {
-  const { columns, meta, rowCount, getValue, getRowState, isCellEdited, editable, onEdit, isPreview, enumSpecials, onSelectRows, sort, onHeaderClick, onDeleteRows, onCellMenu, onHeaderMenu, onOpenForeignKey } = props;
+  const { columns, meta, rowCount, getValue, getRowState, isCellEdited, editable, onEdit, enumSpecials, onSelectRows, sort, onHeaderClick, onDeleteRows, onCellMenu, onHeaderMenu, onOpenForeignKey } = props;
   const themeKey = useThemeKey();
   const { theme, palette } = useGridTheme(themeKey);
   const [widths, setWidths] = useState<Record<string, number>>({});
@@ -276,7 +275,7 @@ const DataGrid = forwardRef<DataGridHandle, DataGridProps>(function DataGrid(pro
         displayData: text.length > 500 ? `${text.slice(0, 500)}…` : text,
         allowOverlay: true,
         // typing over a preview would write the `0x…` text over the bytes
-        readonly: readonly || (isPreview?.(row, col) ?? false),
+        readonly: readonly || isPreview(value),
         themeOverride: isNull
           ? { textDark: palette.nullFaint, ...editedBg }
           : isExpr
@@ -296,7 +295,7 @@ const DataGrid = forwardRef<DataGridHandle, DataGridProps>(function DataGrid(pro
       }
       return cell;
     },
-    [getValue, colMeta, getRowState, isCellEdited, editable, isPreview, palette, alignRight, fkHover, enumSpecials],
+    [getValue, colMeta, getRowState, isCellEdited, editable, palette, alignRight, fkHover, enumSpecials],
   );
 
   const getRowThemeOverride = useCallback(

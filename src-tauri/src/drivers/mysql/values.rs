@@ -1,6 +1,6 @@
 //! Converting MySQL values to JSON for the grid, and JSON back to MySQL parameters.
 
-use crate::drivers::sqlite::blob_preview;
+use crate::drivers::sqlite::preview_value;
 use mysql_async::consts::{ColumnFlags, ColumnType};
 use mysql_async::{Column, Value as MyValue};
 use serde_json::Value;
@@ -72,10 +72,10 @@ pub(super) fn type_name(col: &Column) -> String {
 }
 
 /// Text protocol delivers values as bytes; numbers become JSON numbers only when exact.
-/// The flag is true when the value is only a `0x…` preview of binary data, not its content.
-pub(super) fn mysql_to_json(v: &MyValue, col: &Column) -> (Value, bool) {
+/// Binary columns become a preview (see `preview_value`).
+pub(super) fn mysql_to_json(v: &MyValue, col: &Column) -> Value {
     use ColumnType::*;
-    let value = match v {
+    match v {
         MyValue::NULL => Value::Null,
         MyValue::Int(i) => Value::from(*i),
         MyValue::UInt(u) => Value::from(*u),
@@ -83,7 +83,7 @@ pub(super) fn mysql_to_json(v: &MyValue, col: &Column) -> (Value, bool) {
         MyValue::Double(f) => serde_json::Number::from_f64(*f).map(Value::Number).unwrap_or(Value::Null),
         MyValue::Bytes(b) => {
             if is_binary(col) {
-                return (Value::String(blob_preview(b)), true);
+                return preview_value(b);
             }
             let text = String::from_utf8_lossy(b).to_string();
             match col.column_type() {
@@ -105,8 +105,7 @@ pub(super) fn mysql_to_json(v: &MyValue, col: &Column) -> (Value, bool) {
             }
         }
         other => Value::String(other.as_sql(true).trim_matches('\'').to_string()),
-    };
-    (value, false)
+    }
 }
 
 pub(super) fn json_to_mysql(v: &Value) -> MyValue {

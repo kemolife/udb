@@ -86,3 +86,10 @@ describe('undo / redo', () => {
     expect(h.future).toHaveLength(0);
   });
 });
+
+it('a preview set back to the loaded preview is no change', () => {
+  let c = setCell(emptyChanges(), key1, 'raw', null, { $preview: '0xCAFE' });
+  expect(countChanges(c)).toBe(1);
+  c = setCell(c, key1, 'raw', { $preview: '0xCAFE' }, { $preview: '0xCAFE' });
+  expect(countChanges(c)).toBe(0);
+});

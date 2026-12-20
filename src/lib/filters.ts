@@ -1,4 +1,4 @@
-import { isSqlExpr, type Cell, type Engine } from './types';
+import { isPreview, isSqlExpr, type Cell, type Engine } from './types';
 
 /** Column filters of a table tab ("chips"), turned into the WHERE clause the backend runs. */
 
@@ -63,6 +63,11 @@ export function cellLiteral(engine: Engine, v: Cell): string {
   if (typeof v === 'number') return String(v);
   if (typeof v === 'boolean') return v ? '1' : '0';
   if (isSqlExpr(v)) return v.$expr;
+  if (isPreview(v)) {
+    // the whole value when the preview isn't cut short: a hex literal, which both engines read as bytes
+    const hex = /^0x([0-9A-F]*)$/i.exec(v.$preview);
+    return hex ? `X'${hex[1]}'` : stringLiteral(engine, v.$preview);
+  }
   return stringLiteral(engine, v);
 }
 
@@ -147,6 +152,6 @@ export function ruleLabel(rule: FilterRule): { column: string; op: string; value
 /** Rule that matches a cell value exactly (filter by value, foreign key jumps) */
 export function ruleForValue(column: string, value: Cell, negate = false): FilterRule {
   if (value === null) return newRule(column, negate ? 'IS NOT NULL' : 'IS NULL');
-  const text = typeof value === 'boolean' ? (value ? '1' : '0') : isSqlExpr(value) ? value.$expr : String(value);
+  const text = typeof value === 'boolean' ? (value ? '1' : '0') : isSqlExpr(value) ? value.$expr : isPreview(value) ? value.$preview : String(value);
   return newRule(column, negate ? '<>' : '=', text);
 }

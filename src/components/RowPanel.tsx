@@ -6,7 +6,7 @@ import { pickTextFileContent } from '../lib/api';
 import { canOpenInEditor, fieldInfos, prettyJson, specialValues, valueOptions, type FieldInfo, type ValueOption } from '../lib/fieldValues';
 import { useDismiss } from '../lib/useDismiss';
 import { useApp } from '../store/app';
-import { isSqlExpr, type Cell, type Engine, type ResultColumn, type TableStructure } from '../lib/types';
+import { isPreview, isSqlExpr, type Cell, type Engine, type ResultColumn, type TableStructure } from '../lib/types';
 import { cx } from '../lib/ui';
 import { enumChoices } from '../lib/columns';
 import EnumField from './EnumField';
@@ -25,8 +25,6 @@ interface Props {
   onChange: (col: number, value: Cell) => void;
   /** unsaved edit in this field of the selected row */
   isEdited: (col: number) => boolean;
-  /** the field shows only a `0x…` preview of binary data: NULL or a file can replace it, typing can't */
-  isPreview?: (col: number) => boolean;
   /** open this field of the row in the value editor (the data tab shows it, as for a grid cell) */
   onOpenEditor?: (col: number) => void;
   /** primary key text of the row, e.g. `id 91` */
@@ -39,7 +37,7 @@ interface Props {
 }
 
 /** Right panel: all fields of the selected row, editable like TablePlus. */
-export default function RowPanel({ columns, structure, row, selectedCount, getValue, rowState, editable, engine, onChange, isEdited, isPreview, onOpenEditor, rowLabel, referencedBy = [] }: Props) {
+export default function RowPanel({ columns, structure, row, selectedCount, getValue, rowState, editable, engine, onChange, isEdited, onOpenEditor, rowLabel, referencedBy = [] }: Props) {
   const [filter, setFilter] = useState('');
   const findRef = useRef<HTMLInputElement>(null);
   // the fields scroll here: a long value grows up to its visible height (state, not a ref: the fields refit when it is set)
@@ -106,7 +104,6 @@ export default function RowPanel({ columns, structure, row, selectedCount, getVa
                 isNewRow={rowState === 'inserted'}
                 value={getValue(row, i)}
                 readOnly={readOnly}
-                preview={isPreview?.(i) ?? false}
                 scroller={fieldsEl}
                 onOpenEditor={onOpenEditor && (() => onOpenEditor(i))}
                 onCommit={(v) => onChange(i, v)}
@@ -151,16 +148,17 @@ interface FieldProps {
   isNewRow: boolean;
   value: Cell;
   readOnly: boolean;
-  preview: boolean;
   /** the list of fields, which scrolls */
   scroller: HTMLDivElement | null;
   onCommit: (v: Cell) => void;
   onOpenEditor?: () => void;
 }
 
-function Field({ name, info, foreignKey, edited, engine, isNewRow, value, readOnly, preview, scroller, onCommit, onOpenEditor }: FieldProps) {
+function Field({ name, info, foreignKey, edited, engine, isNewRow, value, readOnly, scroller, onCommit, onOpenEditor }: FieldProps) {
   const expr = isSqlExpr(value) ? value.$expr : null;
-  const text = value === null || expr ? '' : String(value);
+  // binary data: only a preview is loaded, so it can't be typed over (NULL and loading a file still work)
+  const preview = isPreview(value);
+  const text = value === null || expr ? '' : preview ? value.$preview : String(value);
   const [draft, setDraft] = useState(text);
   useEffect(() => setDraft(text), [text]);
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);

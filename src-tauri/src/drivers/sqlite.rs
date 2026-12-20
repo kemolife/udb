@@ -384,7 +384,6 @@ fn run_query(c: &Connection, sql: &str, params: &[rusqlite::types::Value], max_r
         .map(|col| ResultColumn { name: col.name().to_string(), type_name: col.decl_type().unwrap_or("").to_string() })
         .collect();
     let mut rows_out = Vec::new();
-    let mut previews = Vec::new();
     let mut truncated = false;
     let mut rows = stmt.query(rusqlite::params_from_iter(params.iter()))?;
     while let Some(r) = rows.next()? {
@@ -394,29 +393,32 @@ fn run_query(c: &Connection, sql: &str, params: &[rusqlite::types::Value], max_r
         }
         let mut out = Vec::with_capacity(column_count);
         for i in 0..column_count {
-            let (value, preview) = sqlite_to_json(r.get_ref(i)?);
-            if preview {
-                previews.push([rows_out.len(), i]);
-            }
-            out.push(value);
+            out.push(sqlite_to_json(r.get_ref(i)?));
         }
         rows_out.push(out);
     }
-    Ok(QueryResult { columns, rows: rows_out, affected_rows: None, elapsed_ms: start.elapsed().as_millis() as u64, truncated, previews, ..Default::default() })
+    Ok(QueryResult { columns, rows: rows_out, affected_rows: None, elapsed_ms: start.elapsed().as_millis() as u64, truncated, ..Default::default() })
 }
 
-/// The value as JSON. The flag is true when it's only a `0x…` preview of a blob, not its content:
-/// any column can hold a blob in SQLite, whatever its declared type.
-pub(crate) fn sqlite_to_json(v: ValueRef) -> (Value, bool) {
+/// The value as JSON. A blob becomes a preview (see `preview_value`): any column can hold one in SQLite,
+/// whatever its declared type.
+pub(crate) fn sqlite_to_json(v: ValueRef) -> Value {
     match v {
-        ValueRef::Null => (Value::Null, false),
-        ValueRef::Integer(i) => (Value::from(i), false),
-        ValueRef::Real(f) => (serde_json::Number::from_f64(f).map(Value::Number).unwrap_or(Value::String(f.to_string())), false),
-        ValueRef::Text(t) => (Value::String(String::from_utf8_lossy(t).to_string()), false),
-        ValueRef::Blob(b) => (Value::String(blob_preview(b)), true),
+        ValueRef::Null => Value::Null,
+        ValueRef::Integer(i) => Value::from(i),
+        ValueRef::Real(f) => serde_json::Number::from_f64(f).map(Value::Number).unwrap_or(Value::String(f.to_string())),
+        ValueRef::Text(t) => Value::String(String::from_utf8_lossy(t).to_string()),
+        ValueRef::Blob(b) => preview_value(b),
     }
 }
 
+/// Binary data as `{"$preview": "0x…"}`: the first bytes in hex, marked so that nothing writes the preview
+/// back as the value (the app makes such cells read-only as text)
+pub(crate) fn preview_value(b: &[u8]) -> Value {
+    serde_json::json!({ "$preview": blob_preview(b) })
+}
+
+/// The first bytes of `b` in hex, `…` when there are more
 pub(crate) fn blob_preview(b: &[u8]) -> String {
     let shown = &b[..b.len().min(BLOB_PREVIEW_BYTES)];
     let more = if b.len() > BLOB_PREVIEW_BYTES { "…" } else { "" };
@@ -491,8 +493,7 @@ mod tests {
         let c = Connection::open_in_memory().unwrap();
         c.execute_batch("CREATE TABLE notes (body TEXT); INSERT INTO notes VALUES ('plain'), (x'CAFE');").unwrap();
         let r = run_query(&c, "SELECT body FROM notes", &[], 10).unwrap();
-        assert_eq!(r.rows, vec![vec![json!("plain")], vec![json!("0xCAFE")]]);
-        assert_eq!(r.previews, vec![[1, 0]]);
+        assert_eq!(r.rows, vec![vec![json!("plain")], vec![json!({ "$preview": "0xCAFE" })]]);
     }
 
     #[tokio::test]
@@ -502,9 +503,8 @@ mod tests {
         let page = s.select_page(req.clone()).await.unwrap();
         assert_eq!(page.rows.len(), 2);
         assert!(page.truncated);
-        assert_eq!(page.rows[0], vec![json!(1), json!("Ann"), json!("ann@x.io"), json!("0xDEADBEEF"), json!(1.5)]);
+        assert_eq!(page.rows[0], vec![json!(1), json!("Ann"), json!("ann@x.io"), json!({ "$preview": "0xDEADBEEF" }), json!(1.5)]);
         assert_eq!(page.columns[3].type_name, "BLOB");
-        assert_eq!(page.previews, vec![[0, 3]], "only Ann's photo is a 0x… preview; Bob's NULL photo is not");
         let last = s.select_page(PageRequest { offset: 2, ..req.clone() }).await.unwrap();
         assert_eq!(last.rows.len(), 1);
         assert!(!last.truncated);

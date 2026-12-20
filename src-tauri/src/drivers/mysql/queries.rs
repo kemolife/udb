@@ -177,7 +177,6 @@ async fn run_query(c: &mut Conn, sql: &str, max_rows: usize, killer: Option<&Mys
         .map(|col| ResultColumn { name: col.name_str().to_string(), type_name: type_name(col) })
         .collect();
     let mut rows = Vec::new();
-    let mut previews = Vec::new();
     let mut truncated = false;
     while let Some(row) = qr.next().await? {
         if rows.len() >= max_rows {
@@ -186,15 +185,7 @@ async fn run_query(c: &mut Conn, sql: &str, max_rows: usize, killer: Option<&Mys
         }
         let row: Row = row;
         let values = row.unwrap();
-        let mut out = Vec::with_capacity(values.len());
-        for (i, (v, col)) in values.iter().zip(cols.iter()).enumerate() {
-            let (value, preview) = mysql_to_json(v, col);
-            if preview {
-                previews.push([rows.len(), i]);
-            }
-            out.push(value);
-        }
-        rows.push(out);
+        rows.push(values.iter().zip(cols.iter()).map(|(v, col)| mysql_to_json(v, col)).collect());
     }
     if truncated {
         if let Some(s) = killer {
@@ -205,7 +196,7 @@ async fn run_query(c: &mut Conn, sql: &str, max_rows: usize, killer: Option<&Mys
         // what the server already sent still has to be read; after the kill it ends with "interrupted"
         while let Ok(Some(_)) = qr.next().await {}
     }
-    Ok(QueryResult { columns, rows, affected_rows: None, elapsed_ms: start.elapsed().as_millis() as u64, truncated, previews, ..Default::default() })
+    Ok(QueryResult { columns, rows, affected_rows: None, elapsed_ms: start.elapsed().as_millis() as u64, truncated, ..Default::default() })
 }
 
 #[cfg(test)]
@@ -301,7 +292,7 @@ mod tests {
         assert_eq!(r[2], json!("18446744073709551615"), "big unsigned stays exact as string");
         assert_eq!(r[3], json!("12.50"), "decimal stays exact as string");
         assert_eq!(r[4], json!("2001-02-03"));
-        assert_eq!(r[6], json!("0xCAFE"));
+        assert_eq!(r[6], json!({ "$preview": "0xCAFE" }));
         assert_eq!(page.columns[6].type_name, "blob");
         assert_eq!(page.columns[7].type_name, "text");
         assert_eq!(s.count(PageRequest { filter: Some("price IS NULL".into()), ..req }).await.unwrap(), 1);

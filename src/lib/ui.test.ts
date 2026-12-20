@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cellStats, formatNumber, shortCount, withAlpha } from './ui';
+import { cellStats, formatCell, formatNumber, shortCount, withAlpha } from './ui';
 
 describe('canvas colors', () => {
   it('turns hex colors into rgba (the canvas does not understand color-mix)', () => {
@@ -23,4 +23,8 @@ describe('shortCount', () => {
     expect(shortCount(43131938)).toBe('43.1M');
     expect(shortCount(2000)).toBe('2K');
   });
+});
+
+it('formatCell shows a binary preview as its 0x… text', () => {
+  expect(formatCell({ $preview: '0xCAFE…' })).toBe('0xCAFE…');
 });

@@ -24,8 +24,8 @@ import { structureWithKeys } from '../lib/virtualKeys';
 import { useReferencing, useSchema, useVirtualKeys } from '../store/schema';
 import type { Relation } from '../lib/diagram';
 import { primaryKeyAt, validRowIndexes } from '../lib/rows';
-import { isSqlExpr, type Cell, type QueryResult, type RowValues, type SortSpec, type TableStructure } from '../lib/types';
-import { MOD, cx, formatCount, matchKey } from '../lib/ui';
+import { isPreview, isSqlExpr, type Cell, type QueryResult, type RowValues, type SortSpec, type TableStructure } from '../lib/types';
+import { MOD, cx, formatCell, formatCount, matchKey } from '../lib/ui';
 import { useApp, type TableTab } from '../store/app';
 import { useWs, useWsActions } from '../store/workspace';
 import DataGrid, { type DataGridHandle, type RowState } from './DataGrid';
@@ -212,13 +212,6 @@ export default function DataTab({ tab, active }: { tab: TableTab; active: boolea
       return result?.rows[row]?.[col] ?? null;
     },
     [columns, loadedCount, changes, rowKey, result],
-  );
-
-  // cells that hold only a `0x…` preview of binary data, until an edit (NULL, a file) replaces the value
-  const previewCells = useMemo(() => new Set(result?.previews?.map(([r, c]) => `${r},${c}`)), [result]);
-  const isPreview = useCallback(
-    (row: number, col: number) => row < loadedCount && previewCells.has(`${row},${col}`) && getValue(row, col) === result?.rows[row]?.[col],
-    [previewCells, loadedCount, getValue, result],
   );
 
   const getRowState = useCallback(
@@ -461,7 +454,7 @@ export default function DataTab({ tab, active }: { tab: TableTab; active: boolea
     if (selectedRow == null) return null;
     if (getRowState(selectedRow) === 'inserted') return 'new';
     const key = rowKey(selectedRow);
-    return key ? Object.entries(key).map(([k, v]) => `${k} ${v === null ? 'NULL' : String(v)}`).join(', ') : null;
+    return key ? Object.entries(key).map(([k, v]) => `${k} ${formatCell(v)}`).join(', ') : null;
   })();
   const from = loadedCount ? offset + 1 : 0;
   const to = offset + loadedCount;
@@ -562,7 +555,6 @@ export default function DataTab({ tab, active }: { tab: TableTab; active: boolea
             isCellEdited={gridIsCellEdited}
             editable={editable}
             onEdit={(r, c, v) => editCell(r, shownIdx[c], v)}
-            isPreview={(r, c) => isPreview(r, shownIdx[c] ?? -1)}
             enumSpecials={enumSpecials}
             onSelectRows={setSelectedRows}
             sort={sort}
@@ -679,7 +671,6 @@ export default function DataTab({ tab, active }: { tab: TableTab; active: boolea
           engine={session.config.engine}
           onChange={(col, value) => selectedRow != null && editCell(selectedRow, col, value)}
           isEdited={(col) => selectedRow != null && isCellEdited(selectedRow, col)}
-          isPreview={(col) => selectedRow != null && isPreview(selectedRow, col)}
           onOpenEditor={(col) => selectedRow != null && setEditorCell({ row: selectedRow, col })}
           referencedBy={
             selectedRow != null && getRowState(selectedRow) !== 'inserted'
@@ -710,7 +701,7 @@ export default function DataTab({ tab, active }: { tab: TableTab; active: boolea
           referencing={referencing
             .filter((r) => r.toColumns[0] === columns[cellMenu.col].name)
             .map((r) => ({ label: `${r.from}.${r.fromColumns[0]}${r.guessed ? ' (guessed)' : ''}`, onOpen: () => openReferencing(cellMenu.row, r) }))}
-          onOpenEditor={canOpenInEditor(fields[cellMenu.col].type) && !isPreview(cellMenu.row, cellMenu.col) ? () => setEditorCell({ row: cellMenu.row, col: cellMenu.col }) : undefined}
+          onOpenEditor={canOpenInEditor(fields[cellMenu.col].type) && !isPreview(getValue(cellMenu.row, cellMenu.col)) ? () => setEditorCell({ row: cellMenu.row, col: cellMenu.col }) : undefined}
           onSetNull={() => editCell(cellMenu.row, cellMenu.col, null)}
           onHideColumn={shownIdx.length > 1 ? () => setHidden([...hidden, columns[cellMenu.col].name]) : undefined}
           onDeleteRow={() => deleteRows([cellMenu.row])}
@@ -724,7 +715,7 @@ export default function DataTab({ tab, active }: { tab: TableTab; active: boolea
           <ValueEditor
             name={columns[editorCell.col].name}
             type={fields[editorCell.col].type}
-            value={value === null || isSqlExpr(value) ? '' : String(value)}
+            value={value === null || isSqlExpr(value) ? '' : formatCell(value)}
             readOnly={!canEditRow(editorCell.row)}
             readOnlyReason={rowReadOnlyReason(editorCell.row)}
             onApply={(text) => editCell(editorCell.row, editorCell.col, text)}

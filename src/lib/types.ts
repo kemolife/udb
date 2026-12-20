@@ -8,10 +8,15 @@ export type SqlKeyword = 'DEFAULT' | 'CURRENT_TIMESTAMP' | 'CURRENT_DATE' | 'CUR
 export interface SqlExpr {
   $expr: SqlKeyword;
 }
+/** Binary data as loaded: only the first bytes in hex (`0x…`), so it is never written back as the value */
+export interface BinaryPreview {
+  $preview: string;
+}
 /** A cell value; `SqlExpr` only appears in unsaved edits */
-export type Cell = string | number | boolean | null | SqlExpr;
+export type Cell = string | number | boolean | null | SqlExpr | BinaryPreview;
 
 export const isSqlExpr = (v: unknown): v is SqlExpr => typeof v === 'object' && v !== null && '$expr' in v;
+export const isPreview = (v: unknown): v is BinaryPreview => typeof v === 'object' && v !== null && '$preview' in v;
 
 export interface ConnectionConfig {
   id: string;
@@ -113,9 +118,6 @@ export interface QueryResult {
   statement: string | null;
   /** the statement failed: a script keeps the results before it and stops here */
   error?: string;
-  /** cells holding only a `0x…` preview of binary data, as [row, column]: never written back as text.
-   * Temporary: previews are to be marked in the cell value itself, so don't build on this list (kemolife/udb#9). */
-  previews?: [number, number][];
 }
 
 export type RowValues = Record<string, Cell>;

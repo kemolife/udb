@@ -1,4 +1,4 @@
-import { isSqlExpr, type Cell, type ChangeSet, type RowValues } from './types';
+import { isPreview, isSqlExpr, type Cell, type ChangeSet, type RowValues } from './types';
 
 /** Pending (unsaved) grid edits of one table. Immutable; every function returns a new object. */
 export interface Changes {
@@ -17,6 +17,7 @@ export function rowKeyString(key: RowValues): string {
 
 const sameValue = (a: Cell, b: Cell) => {
   if (isSqlExpr(a) || isSqlExpr(b)) return isSqlExpr(a) && isSqlExpr(b) && a.$expr === b.$expr;
+  if (isPreview(a) || isPreview(b)) return isPreview(a) && isPreview(b) && a.$preview === b.$preview;
   return a === b || (a != null && b != null && String(a) === String(b));
 };
 

@@ -1,6 +1,6 @@
 import { api, isTauri } from './api';
 import { cellLiteral, quoteIdent } from './filters';
-import { isSqlExpr, type Cell, type Engine, type ResultColumn } from './types';
+import { isPreview, isSqlExpr, type Cell, type Engine, type ResultColumn } from './types';
 
 export type ExportFormat = 'csv' | 'tsv' | 'json' | 'markdown' | 'sql' | 'text';
 
@@ -13,7 +13,7 @@ export const EXPORT_FORMATS: { format: ExportFormat; label: string; ext: string 
   { format: 'text', label: 'Text table', ext: 'txt' },
 ];
 
-const plain = (v: Cell): string => (v === null ? '' : isSqlExpr(v) ? v.$expr : typeof v === 'boolean' ? (v ? '1' : '0') : String(v));
+const plain = (v: Cell): string => (v === null ? '' : isSqlExpr(v) ? v.$expr : isPreview(v) ? v.$preview : typeof v === 'boolean' ? (v ? '1' : '0') : String(v));
 
 function csvEscape(v: Cell): string {
   if (v === null) return '';
