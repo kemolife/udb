@@ -10,6 +10,7 @@ import { isSqlExpr, type Cell, type Engine, type ResultColumn, type TableStructu
 import { cx } from '../lib/ui';
 import { enumValues } from '../lib/filters';
 import EnumField from './EnumField';
+import GrowingTextarea from './GrowingTextarea';
 import type { RowState } from './DataGrid';
 
 interface Props {
@@ -62,7 +63,7 @@ export default function RowPanel({ columns, structure, row, selectedCount, getVa
       {row == null ? (
         <div className="flex flex-1 items-center justify-center px-6 text-center text-[12.5px] text-ink-3">Select a row to see all its fields.</div>
       ) : (
-        <div className="min-h-0 flex-1 overflow-y-auto py-1">
+        <div className="min-h-0 flex-1 overflow-y-auto py-1" data-row-fields>
           {columns.map((c, i) => {
             if (filter && !c.name.toLowerCase().includes(filter.toLowerCase())) return null;
             const meta = info.get(c.name);
@@ -195,12 +196,13 @@ function Field({ name, info, foreignKey, edited, engine, isNewRow, value, readOn
             onCommit={onCommit}
           />
         ) : multiline ? (
-          <textarea
-            className={cx(inputClass, 'min-h-[52px] resize-y py-1')}
+          <GrowingTextarea
+            className={inputClass}
+            // the whole value, up to the visible height of the panel: only very large values scroll inside the field
+            maxHeight={(el) => (el.closest<HTMLElement>('[data-row-fields]')?.clientHeight ?? 400) - 12}
             value={draft}
             placeholder={placeholder}
             readOnly={readOnly}
-            rows={Math.min(6, Math.max(2, draft.split('\n').length))}
             onChange={(e) => setDraft(e.target.value)}
             onBlur={commit}
           />
