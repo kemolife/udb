@@ -17,6 +17,7 @@ import {
   type History,
 } from '../lib/changes';
 import { columnMeta } from '../lib/columns';
+import { textCellEdit } from '../lib/cellEdit';
 import { canOpenInEditor, fieldInfos, specialValues, valueOptions, type SpecialValue } from '../lib/fieldValues';
 import { exportRows } from '../lib/export';
 import { compileFilter, ruleForValue, type FilterRule } from '../lib/filters';
@@ -185,10 +186,11 @@ export default function DataTab({ tab, active }: { tab: TableTab; active: boolea
   );
   const onlyKeys = () => setHidden(columnChoices.filter((c) => !c.key).map((c) => c.name));
   const editable = tab.objectKind === 'table' && pkColumns.length > 0 && !!result && pkColumns.every((pk) => columns.some((c) => c.name === pk));
-  /** Why the rows can't be edited, for the toolbar and the value editor; null while that isn't known yet (no result or structure) */
+  /** Why the rows can't be edited, for the toolbar and the value editor; null when they can, or before the first result */
   const readOnlyReason =
     tab.objectKind === 'view' ? 'View · read-only'
-    : editable || !result || !structure ? null
+    : editable || !result ? null
+    : !structure ? (structureError ? 'Read-only · the table structure failed to load' : 'Read-only · loading the table structure')
     : pkColumns.length === 0 ? 'Read-only · no primary key'
     : 'Read-only · primary key not in the result';
   const loadedCount = result?.rows.length ?? 0;
@@ -231,8 +233,7 @@ export default function DataTab({ tab, active }: { tab: TableTab; active: boolea
   const canEditRow = (row: number) => editable && getRowState(row) !== 'deleted';
   /** Why a row can't be edited, for the value editor; undefined when it can */
   const rowReadOnlyReason = (row: number) =>
-    canEditRow(row) ? undefined
-    : (readOnlyReason ?? (editable ? 'Read-only · row marked for deletion' : 'Read-only · loading the table structure'));
+    canEditRow(row) ? undefined : (readOnlyReason ?? 'Read-only · row marked for deletion');
 
   const isCellEdited = useCallback(
     (row: number, col: number) => {
@@ -718,7 +719,11 @@ export default function DataTab({ tab, active }: { tab: TableTab; active: boolea
             value={value === null || isSqlExpr(value) ? '' : formatCell(value)}
             readOnly={!canEditRow(editorCell.row)}
             readOnlyReason={rowReadOnlyReason(editorCell.row)}
-            onApply={(text) => editCell(editorCell.row, editorCell.col, text)}
+            onApply={(text) => {
+              // the grid's rule: e.g. leaving a NULL or DEFAULT cell empty keeps it
+              const edit = textCellEdit({ data: text }, getValue(editorCell.row, editorCell.col));
+              if (edit && 'value' in edit) editCell(editorCell.row, editorCell.col, edit.value);
+            }}
             onClose={() => setEditorCell(null)}
           />
         );

@@ -122,6 +122,7 @@ pub(super) fn json_to_mysql(v: &Value) -> MyValue {
             }
         }
         Value::String(s) => MyValue::Bytes(s.clone().into_bytes()),
-        other => MyValue::Bytes(other.to_string().into_bytes()),
+        // a complete binary preview (sqlgen refuses any other object)
+        other => MyValue::Bytes(crate::sqlgen::preview_bytes(other).unwrap_or_else(|| other.to_string().into_bytes())),
     }
 }

@@ -10,15 +10,15 @@ export interface TextCellEdit {
   enumChoices?: string[];
 }
 
-/** The value to write for an edited text cell holding `old`, or null to leave it as it is */
-export function textCellEdit(edit: TextCellEdit, old: Cell): { value: Cell } | null {
+/** The value to write for an edited text cell holding `old`; null to leave it as it is; `rejected` (a message) when the edit isn't allowed */
+export function textCellEdit(edit: TextCellEdit, old: Cell): { value: Cell } | { rejected: string } | null {
   const { data, enumPicked, enumChoices } = edit;
   if (enumPicked === 'null') return old === null ? null : { value: null };
   if (enumPicked === 'default') return isSqlExpr(old) && old.$expr.toUpperCase() === 'DEFAULT' ? null : { value: { $expr: 'DEFAULT' } };
   // a value picked from the list, '' included (it may be one of the ENUM's values)
   if (enumPicked === 'value') return old === data ? null : { value: data };
   // pasted into an ENUM cell: only one of its values (the database would refuse anything else, or store '')
-  if (enumChoices && !enumChoices.includes(data)) return null;
+  if (enumChoices && !enumChoices.includes(data)) return { rejected: `"${data}" is not one of the column's values` };
   // opening the editor on NULL / DEFAULT and leaving it empty keeps the value
   if (data === '' && (old === null || isSqlExpr(old))) return null;
   return { value: data };

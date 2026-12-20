@@ -173,6 +173,7 @@ function fkArrowX(rect: { x: number; width: number }, alignRight: boolean, value
 const DataGrid = forwardRef<DataGridHandle, DataGridProps>(function DataGrid(props, ref) {
   const { columns, meta, rowCount, getValue, getRowState, isCellEdited, editable, onEdit, enumSpecials, onSelectRows, sort, onHeaderClick, onDeleteRows, onCellMenu, onHeaderMenu, onOpenForeignKey } = props;
   const themeKey = useThemeKey();
+  const toast = useApp((s) => s.toast);
   const { theme, palette } = useGridTheme(themeKey);
   const [widths, setWidths] = useState<Record<string, number>>({});
   const [selection, setSelection] = useState<GridSelection>({ columns: CompactSelection.empty(), rows: CompactSelection.empty() });
@@ -460,9 +461,10 @@ const DataGrid = forwardRef<DataGridHandle, DataGridProps>(function DataGrid(pro
       }
       if (newValue.kind !== GridCellKind.Text) return;
       const edit = textCellEdit(newValue as EnumTextCell, getValue(row, col));
-      if (edit) onEdit?.(row, col, edit.value);
+      if (edit && 'rejected' in edit) toast(`Not pasted: ${edit.rejected}`, 'error');
+      else if (edit) onEdit?.(row, col, edit.value);
     },
-    [onEdit, getValue],
+    [onEdit, getValue, toast],
   );
 
   // ENUM cells edit with a list of their values instead of a text box

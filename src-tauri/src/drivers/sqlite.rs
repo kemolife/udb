@@ -432,7 +432,8 @@ fn json_to_sqlite(v: &Value) -> rusqlite::types::Value {
         Value::Bool(b) => V::Integer(*b as i64),
         Value::Number(n) => n.as_i64().map(V::Integer).unwrap_or_else(|| V::Real(n.as_f64().unwrap_or(0.0))),
         Value::String(s) => V::Text(s.clone()),
-        other => V::Text(other.to_string()),
+        // a complete binary preview (sqlgen refuses any other object)
+        other => crate::sqlgen::preview_bytes(other).map(V::Blob).unwrap_or_else(|| V::Text(other.to_string())),
     }
 }
 
@@ -494,6 +495,18 @@ mod tests {
         c.execute_batch("CREATE TABLE notes (body TEXT); INSERT INTO notes VALUES ('plain'), (x'CAFE');").unwrap();
         let r = run_query(&c, "SELECT body FROM notes", &[], 10).unwrap();
         assert_eq!(r.rows, vec![vec![json!("plain")], vec![json!({ "$preview": "0xCAFE" })]]);
+    }
+
+    #[tokio::test]
+    async fn a_row_with_a_binary_key_saves_through_its_complete_preview() {
+        let (_d, s) = test_db().await;
+        s.execute("CREATE TABLE bin (id BLOB PRIMARY KEY, note TEXT); INSERT INTO bin VALUES (x'CAFE', 'old')".into(), 10).await.unwrap();
+        let key = s.execute("SELECT id FROM bin".into(), 10).await.unwrap()[0].rows[0][0].clone();
+        assert_eq!(key, json!({ "$preview": "0xCAFE" }));
+        let changes: crate::model::ChangeSet = serde_json::from_value(json!({ "updates": [{ "key": { "id": key }, "values": { "note": "new" } }] })).unwrap();
+        assert_eq!(s.apply_changes("bin".into(), changes).await.unwrap(), 1);
+        let note = s.execute("SELECT note, hex(id) FROM bin".into(), 10).await.unwrap()[0].rows[0].clone();
+        assert_eq!(note, vec![json!("new"), json!("CAFE")], "found by its bytes, and the key is still bytes");
     }
 
     #[tokio::test]

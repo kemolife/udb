@@ -2,10 +2,11 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
 import CellMenu from './CellMenu';
+import type { Cell } from '../lib/types';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-function mount(onOpenEditor?: () => void) {
+function mount(onOpenEditor?: () => void, value: Cell = 'text') {
   const onClose = vi.fn();
   const host = document.createElement('div');
   document.body.append(host);
@@ -13,7 +14,7 @@ function mount(onOpenEditor?: () => void) {
   const noop = () => {};
   act(() =>
     root.render(
-      <CellMenu x={10} y={10} column="body" value="text" row={{ body: 'text' }} editable foreignKey={null} onFilter={noop} onOpenRelated={noop} onOpenEditor={onOpenEditor} onSetNull={noop} onDeleteRow={noop} onClose={onClose} />,
+      <CellMenu x={10} y={10} column="body" value={value} row={{ body: value }} editable foreignKey={null} onFilter={noop} onOpenRelated={noop} onOpenEditor={onOpenEditor} onSetNull={noop} onDeleteRow={noop} onClose={onClose} />,
     ),
   );
   const items = () => [...document.querySelectorAll<HTMLButtonElement>('[data-testid="cell-menu"] button')];
@@ -33,5 +34,13 @@ it('"Open in editor…" comes first when the column can open in the editor, and 
 it('no "Open in editor…" for other columns', () => {
   const { root, items } = mount();
   expect(items().map((b) => b.textContent)).not.toContain('Open in editor…');
+  act(() => root.unmount());
+});
+
+it('no filter by value on a binary preview: it is only the first bytes, as text', () => {
+  const { root, items } = mount(undefined, { $preview: '0xCAFE' });
+  const labels = items().map((b) => b.textContent);
+  expect(labels.some((l) => l?.startsWith('Filter:'))).toBe(false);
+  expect(labels).toContain('Copy value');
   act(() => root.unmount());
 });

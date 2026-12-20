@@ -1,7 +1,7 @@
 import { useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { ruleForValue, type FilterRule } from '../lib/filters';
-import { type Cell, type RowValues } from '../lib/types';
+import { isPreview, type Cell, type RowValues } from '../lib/types';
 import { formatCell } from '../lib/ui';
 import { useDismiss } from '../lib/useDismiss';
 
@@ -46,8 +46,13 @@ export default function CellMenu({ x, y, column, value, row, editable, foreignKe
     ['Copy value', () => navigator.clipboard?.writeText(value === null ? '' : formatCell(value))],
     ['Copy row as JSON', () => navigator.clipboard?.writeText(JSON.stringify(row, null, 2))],
     null,
-    [`Filter: ${column} ${value === null ? 'IS NULL' : '= value'}`, () => onFilter(ruleForValue(column, value))],
-    [`Filter: ${column} ${value === null ? 'IS NOT NULL' : '≠ value'}`, () => onFilter(ruleForValue(column, value, true))],
+    // a binary preview is only the first bytes, as text: a filter by it would compare that text and never match
+    ...(isPreview(value)
+      ? []
+      : ([
+          [`Filter: ${column} ${value === null ? 'IS NULL' : '= value'}`, () => onFilter(ruleForValue(column, value))],
+          [`Filter: ${column} ${value === null ? 'IS NOT NULL' : '≠ value'}`, () => onFilter(ruleForValue(column, value, true))],
+        ] as Item[])),
     null,
     [`Hide column ${column}`, () => onHideColumn?.(), !onHideColumn],
     null,

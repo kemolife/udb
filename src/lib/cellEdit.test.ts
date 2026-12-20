@@ -10,7 +10,7 @@ it("an ENUM's '' picked from the list replaces NULL and DEFAULT", () => {
 });
 
 it('a paste into an ENUM cell keeps only its values', () => {
-  expect(textCellEdit({ data: 'shipped', enumChoices: choices }, 'new')).toBeNull();
+  expect(textCellEdit({ data: 'shipped', enumChoices: choices }, 'new')).toEqual({ rejected: '"shipped" is not one of the column\'s values' });
   expect(textCellEdit({ data: 'paid', enumChoices: choices }, 'new')).toEqual({ value: 'paid' });
 });
 

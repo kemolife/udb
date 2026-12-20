@@ -90,14 +90,35 @@ fn key_condition(dialect: Dialect, key: &RowValues, params: &mut Vec<Value>) -> 
         .iter()
         .map(|(col, val)| {
             if val.is_null() {
-                format!("{} IS NULL", dialect.quote_ident(col))
+                Ok(format!("{} IS NULL", dialect.quote_ident(col)))
             } else {
-                params.push(val.clone());
-                format!("{} = ?", dialect.quote_ident(col))
+                params.push(param(val)?);
+                Ok(format!("{} = ?", dialect.quote_ident(col)))
             }
         })
-        .collect();
+        .collect::<AppResult<_>>()?;
     Ok(parts.join(" AND "))
+}
+
+/// The bytes of a binary value loaded as `{"$preview": "0x…"}`, when the preview holds all of them
+/// (it ends in `…` when cut short). None for any other value.
+pub fn preview_bytes(v: &Value) -> Option<Vec<u8>> {
+    let p = v.as_object()?.get("$preview")?.as_str()?;
+    hex::decode(p.strip_prefix("0x")?).ok()
+}
+
+/// A value bound as a parameter: plain JSON, or a complete binary preview (written as its bytes).
+/// A preview cut short is refused, so its `0x…` text can never be written over the data or used to find a row.
+fn param(v: &Value) -> AppResult<Value> {
+    if let Some(obj) = v.as_object() {
+        if obj.contains_key("$preview") && preview_bytes(v).is_none() {
+            return Err(AppError::msg("Only a preview of this binary value is loaded, so it can't be written back or used to find the row."));
+        }
+        if !obj.contains_key("$preview") {
+            return Err(AppError::msg("Unsupported value: an object"));
+        }
+    }
+    Ok(v.clone())
 }
 
 /// Values the grid may set that are SQL keywords, not data: `{"$expr": "DEFAULT"}` etc.
@@ -150,7 +171,7 @@ pub fn change_set_statements(
                 }
                 Some(expr) => sets.push(format!("{col} = {expr}")),
                 None => {
-                    params.push(val.clone());
+                    params.push(param(val)?);
                     sets.push(format!("{col} = ?"));
                 }
             }
@@ -172,7 +193,7 @@ pub fn change_set_statements(
                 Some("DEFAULT") if dialect == Dialect::Sqlite => continue,
                 Some(expr) => marks.push(expr.to_string()),
                 None => {
-                    params.push(val.clone());
+                    params.push(param(val)?);
                     marks.push("?".into());
                 }
             }
@@ -406,6 +427,14 @@ mod tests {
         assert!(change_set_statements(Dialect::Sqlite, None, "t", &upd).is_err());
 
         // anything else is refused, never written into SQL
+        let full: ChangeSet = serde_json::from_value(json!({ "updates": [{ "key": {"id": {"$preview": "0xCAFE"}}, "values": {"raw": {"$preview": "0x00FF"}} }] })).unwrap();
+        let st = change_set_statements(Dialect::Sqlite, None, "t", &full).unwrap();
+        assert_eq!(st[0].params, vec![json!({"$preview": "0x00FF"}), json!({"$preview": "0xCAFE"})], "complete previews bind, as bytes in the drivers");
+        assert_eq!(preview_bytes(&st[0].params[0]), Some(vec![0x00, 0xFF]));
+        let cut: ChangeSet = serde_json::from_value(json!({ "updates": [{ "key": {"id": 1}, "values": {"raw": {"$preview": "0xCAFE…"}} }] })).unwrap();
+        assert!(change_set_statements(Dialect::Sqlite, None, "t", &cut).is_err(), "a preview cut short is never written");
+        let cut_key: ChangeSet = serde_json::from_value(json!({ "deletes": [{"id": {"$preview": "0xCAFE…"}}] })).unwrap();
+        assert!(change_set_statements(Dialect::Mysql, None, "t", &cut_key).is_err(), "nor used to find a row");
         let evil: ChangeSet = serde_json::from_value(json!({ "updates": [{ "key": {"id": 1}, "values": {"note": {"$expr": "1; DROP TABLE t"}} }] })).unwrap();
         assert!(change_set_statements(Dialect::Mysql, None, "t", &evil).unwrap_err().to_string().contains("Unsupported"));
     }
