@@ -186,12 +186,15 @@ async fn run_query(c: &mut Conn, sql: &str, max_rows: usize, killer: Option<&Mys
         }
         let row: Row = row;
         let values = row.unwrap();
+        let mut out = Vec::with_capacity(values.len());
         for (i, (v, col)) in values.iter().zip(cols.iter()).enumerate() {
-            if is_preview(v, col) {
+            let (value, preview) = mysql_to_json(v, col);
+            if preview {
                 previews.push([rows.len(), i]);
             }
+            out.push(value);
         }
-        rows.push(values.iter().zip(cols.iter()).map(|(v, col)| mysql_to_json(v, col)).collect());
+        rows.push(out);
     }
     if truncated {
         if let Some(s) = killer {

@@ -8,7 +8,7 @@ import { useDismiss } from '../lib/useDismiss';
 import { useApp } from '../store/app';
 import { isSqlExpr, type Cell, type Engine, type ResultColumn, type TableStructure } from '../lib/types';
 import { cx } from '../lib/ui';
-import { enumChoices } from '../lib/filters';
+import { enumChoices } from '../lib/columns';
 import EnumField from './EnumField';
 import GrowingTextarea from './GrowingTextarea';
 import type { RowState } from './DataGrid';

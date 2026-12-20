@@ -1,18 +1,17 @@
 import { GridCellKind, type ProvideEditorComponent, type TextCell } from '@glideapps/glide-data-grid';
 import { useMemo } from 'react';
-import EnumList, { currentIndex, enumItems, type EnumSpecial } from './EnumList';
-
-export type { EnumSpecial } from './EnumList';
+import EnumList, { currentIndex, enumItems } from './EnumList';
+import type { SpecialValue } from '../lib/fieldValues';
 
 /** A text cell of an ENUM column: carries the values to pick from */
 export type EnumTextCell = TextCell & {
   enumChoices?: string[];
   /** NULL / DEFAULT this cell may be set to */
-  enumSpecials?: EnumSpecial[];
+  enumSpecials?: SpecialValue[];
   /** the cell holds NULL or DEFAULT now (its `data` is then empty) */
-  enumCurrent?: EnumSpecial | null;
+  enumCurrent?: SpecialValue | null;
   /** set by the editor when NULL or DEFAULT was picked */
-  enumPicked?: EnumSpecial;
+  enumPicked?: SpecialValue;
 };
 
 /** Grid editor for ENUM cells: the shared EnumList, drawn at the cell (the grid's own editor box stays empty). */

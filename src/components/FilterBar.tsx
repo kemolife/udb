@@ -2,7 +2,8 @@ import { ArrowDown, ArrowUp, Code2, Filter, Plus, X } from 'lucide-react';
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { FilterColumn } from '../lib/filterComplete';
-import { FILTER_OPS, NO_VALUE_OPS, RAW_SQL, enumValues, newRule, ruleLabel, type FilterOp, type FilterRule } from '../lib/filters';
+import { FILTER_OPS, NO_VALUE_OPS, RAW_SQL, newRule, ruleLabel, type FilterOp, type FilterRule } from '../lib/filters';
+import { enumValues } from '../lib/columns';
 import ColumnPicker from './ColumnPicker';
 import { loadFilterUsage, rankColumns, rankOps, recordFilterUse, type FilterUsage } from '../lib/filterUsage';
 import type { Engine, SortSpec } from '../lib/types';
@@ -235,7 +236,7 @@ function Grouped({ frequent, restItems, restLabel }: { frequent: readonly string
 function Floating({ x, y, onClose, children, width = 380 }: { x: number; y: number; onClose: (reason: DismissReason) => void; children: React.ReactNode; width?: number }) {
   const ref = useRef<HTMLDivElement>(null);
   // a form: stays open while you switch to another app (to copy a value)
-  useDismiss(ref, onClose, true, false);
+  useDismiss(ref, onClose, true, { closeOnBlur: false });
   return createPortal(
     <div
       ref={ref}

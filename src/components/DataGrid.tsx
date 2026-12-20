@@ -19,7 +19,8 @@ import { isSqlExpr, type Cell, type ResultColumn, type SortSpec } from '../lib/t
 import { cellStats, formatCell, formatNumber, withAlpha } from '../lib/ui';
 import { useSystemDark } from '../lib/useIsDark';
 import { useApp } from '../store/app';
-import { EnumCellEditor, type EnumSpecial, type EnumTextCell } from './EnumCellEditor';
+import { EnumCellEditor, type EnumTextCell } from './EnumCellEditor';
+import type { SpecialValue } from '../lib/fieldValues';
 
 export type RowState = 'edited' | 'inserted' | 'deleted' | null;
 
@@ -37,7 +38,7 @@ export interface DataGridProps {
   /** the cell shows only a `0x…` preview of binary data: not editable as text */
   isPreview?: (row: number, col: number) => boolean;
   /** NULL / DEFAULT offered in the list of an ENUM cell; none when left out */
-  enumSpecials?: (row: number, col: number) => EnumSpecial[];
+  enumSpecials?: (row: number, col: number) => SpecialValue[];
   onSelectRows?: (rows: number[]) => void;
   sort?: SortSpec[];
   onHeaderClick?: (column: string) => void;

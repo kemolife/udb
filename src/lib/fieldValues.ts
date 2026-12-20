@@ -1,4 +1,4 @@
-import { enumChoices } from './filters';
+import { enumChoices } from './columns';
 import type { Cell, Engine, ResultColumn, SqlKeyword, TableStructure } from './types';
 
 /** One entry of the value menu next to a field in the row panel */

@@ -1,4 +1,3 @@
-import { enumChoices } from './filters';
 import type { ColumnInfo, ResultColumn, TableStructure } from './types';
 
 /** How the grid shows a column: header badges, type hint and value style. */
@@ -100,4 +99,20 @@ export function groupByPrefix<T extends { name: string }>(items: T[], min = 2): 
     groups.get(key)!.push(it);
   }
   return order.map((k) => ({ prefix: k.startsWith('\u0000') ? null : k, items: groups.get(k)! }));
+}
+
+/** The values to pick from for an ENUM column; null for other types. SET holds several values, so it gets none. */
+export function enumChoices(dataType: string): string[] | null {
+  return /^\s*enum\s*\(/i.test(dataType) ? enumValues(dataType) : null;
+}
+
+/** Values of an ENUM / SET column type: `enum('new','it''s')` → ['new', "it's"]; null for other types */
+export function enumValues(dataType: string): string[] | null {
+  const m = /^\s*(?:enum|set)\s*\((.*)\)\s*$/is.exec(dataType);
+  if (!m) return null;
+  const out: string[] = [];
+  const re = /'((?:[^'\\]|''|\\.)*)'/g;
+  let hit: RegExpExecArray | null;
+  while ((hit = re.exec(m[1]))) out.push(hit[1].replace(/''/g, "'").replace(/\\(.)/g, '$1'));
+  return out;
 }

@@ -14,10 +14,8 @@ export interface DismissOptions {
 /**
  * Closes a floating element (menu, popover, list) on a click outside it, the wheel, Escape or window blur.
  * Uses pointerdown in the capture phase: the data grid cancels pointer events, so no mousedown would follow.
- * The fourth argument may still be a plain `closeOnBlur` boolean.
  */
-export function useDismiss(ref: RefObject<HTMLElement | null>, onClose: (reason: DismissReason) => void, active = true, options: boolean | DismissOptions = {}) {
-  const { closeOnBlur = true, owner = null, wheel = 'close' } = typeof options === 'boolean' ? { closeOnBlur: options } : options;
+export function useDismiss(ref: RefObject<HTMLElement | null>, onClose: (reason: DismissReason) => void, active = true, { closeOnBlur = true, owner = null, wheel = 'close' }: DismissOptions = {}) {
   useEffect(() => {
     if (!active) return;
     const inside = (e: Event) => e.target instanceof Node && (!!ref.current?.contains(e.target) || !!owner?.contains(e.target));

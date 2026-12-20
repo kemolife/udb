@@ -52,14 +52,18 @@ export default function GrowingTextarea({ value, minLines = 2, maxLines = 12, sc
     auto.current = h;
   };
 
-  // eslint-disable-next-line react-hooks/exhaustive-deps
+  /** the latest `fit`, for the listeners set up once below (it reads `scroller`, which can arrive a render late) */
+  const fitRef = useRef(fit);
+  fitRef.current = fit;
+
   // the scroller arrives a render later than the field (a parent's ref is set after its children's effects)
-  useLayoutEffect(fit, [value, minLines, maxLines, scroller]);
+  useLayoutEffect(() => fitRef.current(), [value, minLines, maxLines, scroller]);
 
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el || typeof ResizeObserver === 'undefined') return;
     let width = el.offsetWidth;
+    const fit = () => fitRef.current();
     const ro = new ResizeObserver(() => {
       if (auto.current !== null && Math.abs(el.offsetHeight - auto.current) > 1) handSized.current = true;
       else if (el.offsetWidth !== width) fit();
@@ -72,7 +76,6 @@ export default function GrowingTextarea({ value, minLines = 2, maxLines = 12, sc
       ro.disconnect();
       window.removeEventListener('resize', fit);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   return <textarea ref={ref} rows={minLines} value={value} className={cx(className, 'resize-y py-1 leading-[18px]')} {...rest} />;

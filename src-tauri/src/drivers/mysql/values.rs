@@ -71,15 +71,11 @@ pub(super) fn type_name(col: &Column) -> String {
     }
 }
 
-/// Whether `mysql_to_json` turns this value into a `0x…` preview instead of its content.
-pub(super) fn is_preview(v: &MyValue, col: &Column) -> bool {
-    matches!(v, MyValue::Bytes(_)) && is_binary(col)
-}
-
 /// Text protocol delivers values as bytes; numbers become JSON numbers only when exact.
-pub(super) fn mysql_to_json(v: &MyValue, col: &Column) -> Value {
+/// The flag is true when the value is only a `0x…` preview of binary data, not its content.
+pub(super) fn mysql_to_json(v: &MyValue, col: &Column) -> (Value, bool) {
     use ColumnType::*;
-    match v {
+    let value = match v {
         MyValue::NULL => Value::Null,
         MyValue::Int(i) => Value::from(*i),
         MyValue::UInt(u) => Value::from(*u),
@@ -87,7 +83,7 @@ pub(super) fn mysql_to_json(v: &MyValue, col: &Column) -> Value {
         MyValue::Double(f) => serde_json::Number::from_f64(*f).map(Value::Number).unwrap_or(Value::Null),
         MyValue::Bytes(b) => {
             if is_binary(col) {
-                return Value::String(blob_preview(b));
+                return (Value::String(blob_preview(b)), true);
             }
             let text = String::from_utf8_lossy(b).to_string();
             match col.column_type() {
@@ -109,7 +105,8 @@ pub(super) fn mysql_to_json(v: &MyValue, col: &Column) -> Value {
             }
         }
         other => Value::String(other.as_sql(true).trim_matches('\'').to_string()),
-    }
+    };
+    (value, false)
 }
 
 pub(super) fn json_to_mysql(v: &Value) -> MyValue {

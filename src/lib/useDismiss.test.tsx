@@ -10,7 +10,7 @@ afterEach(() => cleanup?.());
 function mount(onClose: (r: DismissReason) => void, closeOnBlur: boolean) {
   function Popover() {
     const ref = useRef<HTMLDivElement>(null);
-    useDismiss(ref, onClose, true, closeOnBlur);
+    useDismiss(ref, onClose, true, { closeOnBlur });
     return <div ref={ref} id="inside" />;
   }
   const host = document.body.appendChild(document.createElement('div'));

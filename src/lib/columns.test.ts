@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { boolValue, columnMeta, groupByPrefix, middleTruncate, shortType, weekdayName } from './columns';
+import { boolValue, columnMeta, enumChoices, enumValues, groupByPrefix, middleTruncate, shortType, weekdayName } from './columns';
 import type { TableStructure } from './types';
 
 const col = (name: string, dataType: string, primaryKey = false) => ({ name, dataType, nullable: true, defaultValue: null, primaryKey, autoIncrement: false, comment: null });
@@ -57,4 +57,17 @@ describe('column display', () => {
       [null, ['orders']],
     ]);
   });
+});
+
+it('reads ENUM values from the column type', () => {
+  expect(enumValues("enum('new','paid','it''s')")).toEqual(['new', 'paid', "it's"]);
+  expect(enumValues("set('a','b')")).toEqual(['a', 'b']);
+  expect(enumValues('varchar(20)')).toBeNull();
+});
+
+it('enumChoices: the values of an ENUM column; null for SET and other types', () => {
+  expect(enumChoices("enum('new','it''s')")).toEqual(['new', "it's"]);
+  expect(enumChoices(" ENUM ('a')")).toEqual(['a']);
+  expect(enumChoices("set('a','b')")).toBeNull();
+  expect(enumChoices('varchar(20)')).toBeNull();
 });

@@ -1,0 +1,39 @@
+import { act } from 'react';
+import { createRoot } from 'react-dom/client';
+import { afterEach, expect, it, vi } from 'vitest';
+import GrowingTextarea, { linesHeight } from './GrowingTextarea';
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+afterEach(() => vi.unstubAllGlobals());
+
+it('after a window resize it still grows to the scroller it got a render late', () => {
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
+  const scroller = document.createElement('div');
+  let boxHeight = 500;
+  Object.defineProperty(scroller, 'clientHeight', { get: () => boxHeight });
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const render = (box: HTMLElement | null, value = 'a long value') =>
+    act(() => root.render(<GrowingTextarea value={value} scroller={box} onChange={() => {}} />));
+
+  render(null, '');
+  const el = host.querySelector('textarea')!;
+  Object.defineProperty(el, 'scrollHeight', { get: () => 2000 });
+  render(null);
+  expect(el.style.height).toBe(`${linesHeight(12)}px`);
+
+  render(scroller);
+  expect(el.style.height).toBe('488px');
+
+  boxHeight = 400;
+  act(() => window.dispatchEvent(new Event('resize')));
+  expect(el.style.height).toBe('388px');
+  act(() => root.unmount());
+});

@@ -2,10 +2,11 @@ import { ChevronDown } from 'lucide-react';
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { isSqlExpr, type Cell } from '../lib/types';
 import { cx } from '../lib/ui';
-import EnumList, { currentIndex, enumItems, type EnumSpecial } from './EnumList';
+import EnumList, { currentIndex, enumItems } from './EnumList';
+import type { SpecialValue } from '../lib/fieldValues';
 
 /** An ENUM field: shows the value; a click (or Enter, Space, ↓) opens the same list of values as the grid */
-export default function EnumField({ name, choices, specials, value, placeholder, className, onCommit }: { name: string; choices: string[]; specials: EnumSpecial[]; value: Cell; placeholder: string; className: string; onCommit: (v: Cell) => void }) {
+export default function EnumField({ name, choices, specials, value, placeholder, className, onCommit }: { name: string; choices: string[]; specials: SpecialValue[]; value: Cell; placeholder: string; className: string; onCommit: (v: Cell) => void }) {
   const [anchor, setAnchor] = useState<DOMRect | null>(null);
   const button = useRef<HTMLButtonElement>(null);
   const items = useMemo(() => enumItems(choices, specials), [choices, specials]);

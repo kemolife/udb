@@ -17,7 +17,7 @@ import {
   type History,
 } from '../lib/changes';
 import { columnMeta } from '../lib/columns';
-import { canOpenInEditor, fieldInfos, specialValues, valueOptions } from '../lib/fieldValues';
+import { canOpenInEditor, fieldInfos, specialValues, valueOptions, type SpecialValue } from '../lib/fieldValues';
 import { exportRows } from '../lib/export';
 import { compileFilter, ruleForValue, type FilterRule } from '../lib/filters';
 import { structureWithKeys } from '../lib/virtualKeys';
@@ -29,7 +29,6 @@ import { MOD, cx, formatCount, matchKey } from '../lib/ui';
 import { useApp, type TableTab } from '../store/app';
 import { useWs, useWsActions } from '../store/workspace';
 import DataGrid, { type DataGridHandle, type RowState } from './DataGrid';
-import type { EnumSpecial } from './EnumCellEditor';
 import ReviewDialog from './ReviewDialog';
 import RowPanel from './RowPanel';
 import StructureView from './StructureView';
@@ -243,7 +242,7 @@ export default function DataTab({ tab, active }: { tab: TableTab; active: boolea
   const gridGetValue = useCallback((row: number, col: number) => getValue(row, shownIdx[col] ?? -1), [getValue, shownIdx]);
   // NULL / DEFAULT in the list of an ENUM cell: the same rules as the row panel's ⋯ menu
   const enumSpecials = useCallback(
-    (row: number, col: number): EnumSpecial[] => {
+    (row: number, col: number): SpecialValue[] => {
       const field = fields[shownIdx[col]];
       return field ? specialValues(valueOptions(field, session.config.engine, getRowState(row) === 'inserted', getValue(row, shownIdx[col]))) : [];
     },
@@ -710,12 +709,18 @@ export default function DataTab({ tab, active }: { tab: TableTab; active: boolea
 
       {editorCell && columns[editorCell.col] && (() => {
         const value = getValue(editorCell.row, editorCell.col);
+        const readOnlyReason =
+          tab.objectKind !== 'table' ? 'Read only: a view'
+          : !editable ? 'Read only: no primary key'
+          : getRowState(editorCell.row) === 'deleted' ? 'Read only: row marked for deletion'
+          : undefined;
         return (
           <ValueEditor
             name={columns[editorCell.col].name}
             type={fields[editorCell.col].type}
             value={value === null || isSqlExpr(value) ? '' : String(value)}
-            readOnly={!editable || getRowState(editorCell.row) === 'deleted'}
+            readOnly={readOnlyReason !== undefined}
+            readOnlyReason={readOnlyReason}
             onApply={(text) => editCell(editorCell.row, editorCell.col, text)}
             onClose={() => setEditorCell(null)}
           />

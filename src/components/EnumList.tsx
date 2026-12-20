@@ -2,27 +2,24 @@ import { useDismiss } from '../lib/useDismiss';
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { cx } from '../lib/ui';
-
-/** NULL / DEFAULT, offered below the values when the column allows them */
 import type { SpecialValue } from '../lib/fieldValues';
-
-export type EnumSpecial = SpecialValue;
 
 export interface EnumItem {
   label: string;
   value?: string;
-  special?: EnumSpecial;
+  /** NULL / DEFAULT, offered below the values when the column allows them */
+  special?: SpecialValue;
 }
 
-const SPECIAL_LABEL: Record<EnumSpecial, string> = { null: 'NULL', default: 'DEFAULT' };
+const SPECIAL_LABEL: Record<SpecialValue, string> = { null: 'NULL', default: 'DEFAULT' };
 
 /** The column's values, then the NULL / DEFAULT it allows */
-export function enumItems(choices: string[], specials: EnumSpecial[] = []): EnumItem[] {
+export function enumItems(choices: string[], specials: SpecialValue[] = []): EnumItem[] {
   return [...choices.map((v) => ({ label: v === '' ? '(empty)' : v, value: v })), ...specials.map((k) => ({ label: SPECIAL_LABEL[k], special: k }))];
 }
 
 /** Index of the item holding the value now: `current` is a value, or NULL / DEFAULT; -1 when none matches */
-export function currentIndex(items: EnumItem[], current: { value: string } | { special: EnumSpecial } | null): number {
+export function currentIndex(items: EnumItem[], current: { value: string } | { special: SpecialValue } | null): number {
   if (!current) return -1;
   return items.findIndex((it) => ('special' in current ? it.special === current.special : it.special === undefined && it.value === current.value));
 }
