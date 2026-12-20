@@ -313,31 +313,49 @@ pub const BLOB_PREVIEW_BYTES: usize = 256;
 
 /// Binary data as `{"$preview": "0x…", "complete": bool}`: the first bytes in hex, marked so the preview text
 /// is never taken for the value (the app makes such cells read-only as text). `complete` says the hex holds
-/// every byte; only then can saving write it back as the bytes (see `preview_bytes`).
+/// every byte; only then can saving write it back as the bytes. The one definition of the shape: the drivers
+/// write it, sqlgen and the CLI read it, and the frontend's `isPreview` checks the same shape.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BinaryPreview {
+    #[serde(rename = "$preview")]
+    pub preview: String,
+    pub complete: bool,
+}
+
+impl BinaryPreview {
+    /// The preview of `b`: its first bytes in hex, `…` when there are more
+    pub fn of(b: &[u8]) -> Self {
+        let shown = &b[..b.len().min(BLOB_PREVIEW_BYTES)];
+        let more = if b.len() > BLOB_PREVIEW_BYTES { "…" } else { "" };
+        BinaryPreview { preview: format!("0x{}{}", hex::encode_upper(shown), more), complete: b.len() <= BLOB_PREVIEW_BYTES }
+    }
+
+    /// The preview a JSON value holds: the whole shape (a `$preview` string starting with `0x` and a boolean
+    /// `complete`), so a loose object with a `$preview` key is never taken for one. None for anything else.
+    pub fn from_value(v: &Value) -> Option<Self> {
+        let p = BinaryPreview::deserialize(v).ok()?;
+        p.preview.starts_with("0x").then_some(p)
+    }
+
+    /// The bytes, when the preview holds every one of them. None for a preview cut short: it ends in `…`, which
+    /// is not hex, so it fails to decode even with a wrong flag; and for hex longer than a preview can be.
+    pub fn bytes(&self) -> Option<Vec<u8>> {
+        let hex = self.preview.strip_prefix("0x").filter(|_| self.complete)?;
+        if hex.len() > 2 * BLOB_PREVIEW_BYTES {
+            return None;
+        }
+        hex::decode(hex).ok()
+    }
+}
+
+/// A binary value as the JSON a result carries (see `BinaryPreview`)
 pub(crate) fn preview_value(b: &[u8]) -> Value {
-    serde_json::json!({ "$preview": blob_preview(b), "complete": b.len() <= BLOB_PREVIEW_BYTES })
+    serde_json::to_value(BinaryPreview::of(b)).unwrap_or(Value::Null)
 }
 
-/// The first bytes of `b` in hex, `…` when there are more
-fn blob_preview(b: &[u8]) -> String {
-    let shown = &b[..b.len().min(BLOB_PREVIEW_BYTES)];
-    let more = if b.len() > BLOB_PREVIEW_BYTES { "…" } else { "" };
-    format!("0x{}{}", hex::encode_upper(shown), more)
-}
-
-/// The bytes of a binary value loaded as `{"$preview": "0x…", "complete": true}`. None for a preview cut
-/// short, and for any other value.
+/// The bytes of a binary value loaded as a complete preview; None for one cut short, and for any other value
 pub fn preview_bytes(v: &Value) -> Option<Vec<u8>> {
-    let obj = v.as_object()?;
-    if obj.get("complete") != Some(&Value::Bool(true)) {
-        return None;
-    }
-    // a preview cut short ends in `…`, which is not hex, so it fails to decode even with a wrong flag
-    let hex = obj.get("$preview")?.as_str()?.strip_prefix("0x")?;
-    if hex.len() > 2 * BLOB_PREVIEW_BYTES {
-        return None;
-    }
-    hex::decode(hex).ok()
+    BinaryPreview::from_value(v)?.bytes()
 }
 
 /// Tests compare params with plain JSON values

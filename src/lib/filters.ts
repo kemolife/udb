@@ -28,6 +28,9 @@ export type FilterOp = (typeof FILTER_OPS)[number];
 /** Operators that take no value */
 export const NO_VALUE_OPS: FilterOp[] = ['IS NULL', 'IS NOT NULL', 'is empty', 'is not empty'];
 
+/** Operators a binary rule can use: its bytes compared whole, or NULL. Text operators would compare the `0x…` text. */
+export const BINARY_OPS: FilterOp[] = ['=', '<>', 'IS NULL', 'IS NOT NULL'];
+
 /** Column name of a rule that holds raw SQL instead of column / operator / value */
 export const RAW_SQL = '';
 
@@ -59,13 +62,18 @@ export function stringLiteral(engine: Engine, s: string): string {
   return `'${body}'`;
 }
 
+/** The hex literal (`X'CAFE'`, read as bytes by both engines) for `0x` and whole hex bytes; null for any other text */
+export function hexLiteral(text: string): string | null {
+  const m = /^0x((?:[0-9a-f]{2})*)$/i.exec(text);
+  return m ? `X'${m[1]}'` : null;
+}
+
 /**
- * The hex literal (`X'CAFE'`, read as bytes by both engines) for a binary preview that holds every byte; null for one
- * cut short, and for any preview text that isn't `0x` and hex, so nothing else ever reaches the SQL.
+ * The hex literal for a binary preview that holds every byte; null for one cut short, and for any preview text that
+ * isn't `0x` and hex, so nothing else ever reaches the SQL.
  */
 export function binaryLiteral(v: BinaryPreview): string | null {
-  const m = /^0x((?:[0-9a-f]{2})*)$/i.exec(v.$preview);
-  return v.complete && m ? `X'${m[1]}'` : null;
+  return v.complete ? hexLiteral(v.$preview) : null;
 }
 
 /** SQL literal for a cell value. Binary previews are left to the caller: they aren't a value to write as such. */
@@ -105,10 +113,13 @@ export function ruleCondition(rule: FilterRule, engine: Engine, columnTypes: Rec
       .map((x) => x.trim())
       .filter((x) => x !== '')
       .map(lit);
-  if (rule.binary && (rule.op === '=' || rule.op === '<>')) {
-    // only whole hex bytes reach the SQL; anything else filters nothing
-    const bytes = binaryLiteral({ $preview: rule.value.trim(), complete: true });
-    return bytes && `${col} ${rule.op} ${bytes}`;
+  if (rule.binary) {
+    if (!BINARY_OPS.includes(rule.op)) return null;
+    if (rule.op === '=' || rule.op === '<>') {
+      // only whole hex bytes reach the SQL; anything else filters nothing
+      const bytes = hexLiteral(rule.value.trim());
+      return bytes && `${col} ${rule.op} ${bytes}`;
+    }
   }
   switch (rule.op) {
     case 'IS NULL':

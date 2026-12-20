@@ -273,7 +273,7 @@ function ProjectCard({
   const [menu, setMenu] = useState<{ id: string; anchor: Anchor; align: 'left' | 'right' } | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const closeMenu = useCallback(() => setMenu(null), []);
-  useDismiss(menuRef, closeMenu, !!menu);
+  useDismiss(menuRef, closeMenu, { active: !!menu });
   const menuStyle = useMenuPlacement(menuRef, menu?.anchor ?? null, menu?.align ?? 'right', closeMenu);
   /** opens a menu under a ⋯ button, right edges lined up */
   const openMenuAt = (id: string, button: Element) => setMenu({ id, anchor: button.getBoundingClientRect(), align: 'right' });

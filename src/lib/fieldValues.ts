@@ -38,7 +38,7 @@ export function fieldInfos(columns: ResultColumn[], structure: TableStructure | 
 }
 
 /** NULL and DEFAULT: the values an ENUM list offers below its own, when the column allows them */
-export type SpecialValue = 'null' | 'default';
+export type SpecialValue = Extract<ValueOption['kind'], 'null' | 'default'>;
 
 /** The NULL / DEFAULT entries among a field's value options, in menu order. */
 export function specialValues(options: ValueOption[]): SpecialValue[] {

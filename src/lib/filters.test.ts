@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { RAW_SQL, binaryLiteral, compileFilter, newRule, ruleCondition, ruleForCell, ruleForValue, stringLiteral, type FilterRule } from './filters';
+import { RAW_SQL, binaryLiteral, compileFilter, hexLiteral, newRule, ruleCondition, ruleForCell, ruleForValue, stringLiteral, type FilterRule } from './filters';
 
 const rule = (column: string, op: FilterRule['op'], value = '', extra: Partial<FilterRule> = {}): FilterRule => ({ ...newRule(column, op, value), ...extra });
 const types = { id: 'bigint unsigned', name: 'varchar(255)', price: 'decimal(10,2)' };
@@ -52,6 +52,11 @@ describe('filter rules', () => {
     expect(rule).toMatchObject({ column: 'id', op: '=', value: '0xCAFE', binary: true });
     expect(ruleCondition({ ...rule, op: '<>' }, 'sqlite', types)).toBe(`"id" <> X'CAFE'`);
     expect(ruleCondition({ ...rule, value: "0xCA'--" }, 'mysql', types)).toBeNull();
+    // text operators would compare the `0x…` text and quietly match nothing: they filter nothing instead
+    for (const op of ['LIKE', 'IN', 'contains', '<', 'BETWEEN', 'is empty'] as const) expect(ruleCondition({ ...rule, op, value2: '0xFF' }, 'mysql', types)).toBeNull();
+    expect(ruleCondition({ ...rule, op: 'IS NULL' }, 'mysql', types)).toBe('`id` IS NULL');
+    expect(hexLiteral('0xCAFE')).toBe("X'CAFE'");
+    expect(hexLiteral('CAFE')).toBeNull();
     expect(binaryLiteral({ $preview: '0xcafe', complete: true })).toBe("X'cafe'");
     expect(binaryLiteral({ $preview: '0x', complete: true })).toBe("X''");
     // never anything but hex in the SQL, even with a wrong flag

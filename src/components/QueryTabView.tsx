@@ -49,7 +49,7 @@ export default function QueryTabView({ tab, active }: { tab: QueryTab; active: b
   const [runMenu, setRunMenu] = useState(false);
   const runMenuRef = useRef<HTMLDivElement>(null);
   const closeRunMenu = useCallback(() => setRunMenu(false), []);
-  useDismiss(runMenuRef, closeRunMenu, runMenu);
+  useDismiss(runMenuRef, closeRunMenu, { active: runMenu });
   const maxRows = tab.maxRows ?? 5000;
   // relations for JOIN completion: read once the tab is opened (cached per database)
   const relations = useRelations(id, database, active);

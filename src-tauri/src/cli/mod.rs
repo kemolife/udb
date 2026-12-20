@@ -4,6 +4,7 @@
 
 pub mod server;
 
+use crate::model::BinaryPreview;
 use serde_json::{Value, json};
 use std::io::{IsTerminal, Read, Write};
 use std::path::PathBuf;
@@ -258,7 +259,7 @@ fn cell(v: &Value) -> String {
         Value::Null => "NULL".into(),
         Value::String(s) => s.clone(),
         // binary data: its `0x…` preview
-        Value::Object(o) if o.contains_key("$preview") => o["$preview"].as_str().unwrap_or_default().to_string(),
+        Value::Object(_) => BinaryPreview::from_value(v).map_or_else(|| v.to_string(), |p| p.preview),
         other => other.to_string(),
     }
 }
@@ -373,6 +374,8 @@ mod tests {
         let data = json!({ "columns": ["raw"], "rows": [[{ "$preview": "0xCAFE", "complete": true }]], "rowCount": 1, "truncated": false });
         assert!(render("query", &data, Format::Table).contains("\n0xCAFE\n"));
         assert!(render("query", &data, Format::Csv).contains("\n0xCAFE"));
+        // an object that isn't a whole preview prints as JSON, not as a `$preview` it doesn't have
+        assert_eq!(cell(&json!({ "$preview": "0xCAFE" })), r#"{"$preview":"0xCAFE"}"#);
         assert_eq!(render("query", &data, Format::Json), format!("{data}\n"));
     }
 

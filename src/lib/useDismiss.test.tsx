@@ -10,7 +10,7 @@ afterEach(() => cleanup?.());
 function mount(onClose: (r: DismissReason) => void, closeOnBlur: boolean) {
   function Popover() {
     const ref = useRef<HTMLDivElement>(null);
-    useDismiss(ref, onClose, true, { closeOnBlur });
+    useDismiss(ref, onClose, { closeOnBlur });
     return <div ref={ref} id="inside" />;
   }
   const host = document.body.appendChild(document.createElement('div'));
@@ -47,7 +47,7 @@ it('owner and wheel: "block": a click on the opener is not outside; the wheel ou
   const opener = document.body.appendChild(document.createElement('button'));
   function List() {
     const ref = useRef<HTMLDivElement>(null);
-    useDismiss(ref, onClose, true, { owner: opener, wheel: 'block' });
+    useDismiss(ref, onClose, { owner: opener, wheel: 'block' });
     return <div ref={ref} id="list" />;
   }
   const host = document.body.appendChild(document.createElement('div'));

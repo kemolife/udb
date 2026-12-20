@@ -176,7 +176,7 @@ function Field({ name, info, foreignKey, edited, engine, isNewRow, value, readOn
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const closeMenu = useCallback(() => setMenu(null), []);
-  useDismiss(menuRef, closeMenu, !!menu);
+  useDismiss(menuRef, closeMenu, { active: !!menu });
   const multiline = text.length > 60 || text.includes('\n');
   const commit = () => {
     if (draft !== text || ((value === null || expr) && draft !== '')) onCommit(draft);

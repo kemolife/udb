@@ -50,7 +50,7 @@ const chip = 'h-6 rounded-md bg-surface-2 px-2 text-[12px] text-ink-2 hover:bg-s
 function ColumnsPopover({ x, y, columns, hidden, onChange, onClose }: Props & { x: number; y: number; onClose: () => void }) {
   const ref = useRef<HTMLDivElement>(null);
   // a list you work in: switching apps does not close it
-  useDismiss(ref, onClose, true, { closeOnBlur: false });
+  useDismiss(ref, onClose, { closeOnBlur: false });
   const [q, setQ] = useState('');
   const h = new Set(hidden);
   const list = useMemo(() => {

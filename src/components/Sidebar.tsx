@@ -23,7 +23,7 @@ function ItemsPane() {
   const [menu, setMenu] = useState<{ x: number; y: number; obj: DbObject } | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const closeMenu = useCallback(() => setMenu(null), []);
-  useDismiss(menuRef, closeMenu, !!menu);
+  useDismiss(menuRef, closeMenu, { active: !!menu });
 
   const activeName = tab?.kind === 'table' ? tab.table : null;
   const q = (name: string) => (session.config.engine === 'mysql' ? `\`${name}\`` : `"${name}"`);

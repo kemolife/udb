@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, type TextareaHTMLAttributes } from 'react';
+import { useLayoutEffect, useRef, type PointerEvent, type TextareaHTMLAttributes } from 'react';
 import { cx } from '../lib/ui';
 
 /** The line height the field's class sets (`leading-[18px]`); used only when the style can't be read (as in jsdom) */
@@ -51,7 +51,7 @@ export interface Scroller {
  */
 export default function GrowingTextarea({ value, minLines = 2, maxLines = 12, scroller, className, ...rest }: Props) {
   const ref = useRef<HTMLTextAreaElement>(null);
-  /** the height this component set last; any other height came from dragging the corner */
+  /** the height this component set last; a different height after a pointer on the field came from dragging the corner */
   const auto = useRef<number | null>(null);
   const handSized = useRef(false);
   /** padding and border, measured once per className (they come from it), so typing skips a style read */
@@ -104,19 +104,31 @@ export default function GrowingTextarea({ value, minLines = 2, maxLines = 12, sc
     width.current = el.offsetWidth;
     const ro = new ResizeObserver(([entry]) => {
       // the border box from the entry: the observer already measured it
-      const box = entry?.borderBoxSize?.[0];
-      const w = box?.inlineSize ?? el.offsetWidth;
-      const h = box?.blockSize ?? el.offsetHeight;
-      if (auto.current !== null && Math.abs(h - auto.current) > 1) handSized.current = true;
-      else if (w !== width.current) {
-        width.current = w;
-        fitRef.current();
-      }
+      const w = entry?.borderBoxSize?.[0]?.inlineSize ?? el.offsetWidth;
+      // 0 while hidden (an inactive tab is display: none): nothing to fit, and showing it again restores the width
+      if (w === 0 || w === width.current) return;
       width.current = w;
+      fitRef.current();
     });
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
 
-  return <textarea ref={ref} rows={minLines} value={value} className={cx(className, 'resize-y py-1 leading-[18px]')} {...rest} />;
+  /**
+   * A drag on the corner is the one way the height changes other than `fit`: after a pointer goes down on the field
+   * and comes up, a height other than the one `fit` set means it was dragged. A hidden tab or a late font never counts.
+   */
+  const onPointerDown = (e: PointerEvent<HTMLTextAreaElement>) => {
+    rest.onPointerDown?.(e);
+    const up = () => {
+      window.removeEventListener('pointerup', up, true);
+      window.removeEventListener('pointercancel', up, true);
+      const el = ref.current;
+      if (el && auto.current !== null && Math.abs(el.offsetHeight - auto.current) > 1) handSized.current = true;
+    };
+    window.addEventListener('pointerup', up, true);
+    window.addEventListener('pointercancel', up, true);
+  };
+
+  return <textarea ref={ref} rows={minLines} value={value} className={cx(className, 'resize-y py-1 leading-[18px]')} {...rest} onPointerDown={onPointerDown} />;
 }

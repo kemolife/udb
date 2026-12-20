@@ -55,7 +55,7 @@ export default function ResultPanel({
   const [copied, setCopied] = useState<string | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const closeMenu = useCallback(() => setMenu(null), []);
-  useDismiss(menuRef, closeMenu, !!menu);
+  useDismiss(menuRef, closeMenu, { active: !!menu });
 
   const run = runs[index];
   const result = run?.results[run.current];

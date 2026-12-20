@@ -38,7 +38,7 @@ export default function ConnectionChips({ cid }: { cid: string }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   const close = useCallback(() => setOpen(false), []);
-  useDismiss(ref, close, open);
+  useDismiss(ref, close, { active: open });
   const candidates = openOrder.filter((id) => id !== cid && !extra.includes(id) && workspaces[id] && effectiveClaudeAccess(configOf(id)!) !== 'off');
 
   return (

@@ -23,7 +23,7 @@ export default function SavedQueriesPane() {
   const [menu, setMenu] = useState<{ x: number; y: number; q: SavedQuery; rename?: string } | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const closeMenu = useCallback(() => setMenu(null), []);
-  useDismiss(menuRef, closeMenu, !!menu);
+  useDismiss(menuRef, closeMenu, { active: !!menu });
 
   useEffect(() => {
     useQueries.getState().load(cid);

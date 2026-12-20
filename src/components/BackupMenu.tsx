@@ -31,7 +31,7 @@ export default function BackupMenu() {
   const [job, setJob] = useState<RunningJob | null>(null);
   const ref = useRef<HTMLDivElement>(null);
   const close = useCallback(() => setOpen(false), []);
-  useDismiss(ref, close, open);
+  useDismiss(ref, close, { active: open });
 
   const engine = session.config.engine;
   const database = engine === 'mysql' ? session.database : null;

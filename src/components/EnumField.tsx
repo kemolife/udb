@@ -1,5 +1,6 @@
 import { ChevronDown } from 'lucide-react';
 import { useCallback, useMemo, useRef, useState } from 'react';
+import { textCellEdit } from '../lib/cellEdit';
 import { isSqlExpr, type Cell } from '../lib/types';
 import { cx } from '../lib/ui';
 import EnumList, { currentIndex, enumItems } from './EnumList';
@@ -49,9 +50,9 @@ export default function EnumField({ name, choices, specials, value, placeholder,
           owner={button.current}
           onPick={(it) => {
             close();
-            if (it.special === 'null') value !== null && onCommit(null);
-            else if (it.special === 'default') !isDefault && onCommit({ $expr: 'DEFAULT' });
-            else if (special || it.value !== String(value)) onCommit(it.value ?? '');
+            // the grid's pick rule: nothing to write when the pick is the value it already holds
+            const edit = textCellEdit({ data: it.value ?? '', enumPicked: it.special ?? 'value' }, value);
+            if (edit && 'value' in edit) onCommit(edit.value);
           }}
         />
       )}

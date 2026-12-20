@@ -1,7 +1,7 @@
 //! SQL text generation. Identifiers are quoted per dialect, values are always bound parameters.
 
 use crate::error::{AppError, AppResult};
-use crate::model::{preview_bytes, ChangeSet, PageRequest, Param, RowValues, SqlStatement};
+use crate::model::{BinaryPreview, ChangeSet, PageRequest, Param, RowValues, SqlStatement};
 use serde::Serialize;
 use serde_json::Value;
 
@@ -107,15 +107,16 @@ fn key_condition(dialect: Dialect, key: &RowValues, params: &mut Vec<Param>) -> 
 /// SQLite integers are 64-bit signed, so a larger one is refused there rather than rounded (as a key it could
 /// match another row).
 fn param(dialect: Dialect, v: &Value) -> AppResult<Param> {
-    match v {
-        Value::Object(obj) if obj.contains_key("$preview") => preview_bytes(v)
+    if let Some(preview) = BinaryPreview::from_value(v) {
+        return preview
+            .bytes()
             .map(Param::Bytes)
-            .ok_or_else(|| AppError::msg("Only a preview of this binary value is loaded, so it can't be written back or used to find the row.")),
-        _ => match Param::scalar(v) {
-            Some(Param::UInt(u)) if dialect == Dialect::Sqlite => Err(AppError::msg(format!("{u} is too large for an SQLite integer"))),
-            Some(p) => Ok(p),
-            None => Err(AppError::msg("Unsupported value: an object or a list")),
-        },
+            .ok_or_else(|| AppError::msg("Only a preview of this binary value is loaded, so it can't be written back or used to find the row."));
+    }
+    match Param::scalar(v) {
+        Some(Param::UInt(u)) if dialect == Dialect::Sqlite => Err(AppError::msg(format!("{u} is too large for an SQLite integer"))),
+        Some(p) => Ok(p),
+        None => Err(AppError::msg("Unsupported value: an object or a list")),
     }
 }
 
@@ -357,7 +358,7 @@ pub fn is_read_only_statement(sql: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::BLOB_PREVIEW_BYTES;
+    use crate::model::{preview_bytes, preview_value, BLOB_PREVIEW_BYTES};
 
     #[test]
     fn common_values_sample_the_table() {
@@ -438,6 +439,13 @@ mod tests {
         assert_eq!(preview_bytes(&json!({"$preview": long, "complete": true})), None);
         let full = format!("0x{}", "AB".repeat(BLOB_PREVIEW_BYTES));
         assert_eq!(preview_bytes(&json!({"$preview": full, "complete": true})).map(|b| b.len()), Some(BLOB_PREVIEW_BYTES));
+        // only the whole shape is a preview, the same check as the frontend's `isPreview`
+        assert_eq!(BinaryPreview::from_value(&preview_value(&[0xCA, 0xFE])), Some(BinaryPreview { preview: "0xCAFE".into(), complete: true }));
+        for loose in [json!({"$preview": "0xCAFE"}), json!({"$preview": "CAFE", "complete": true}), json!({"$preview": 1, "complete": true}), json!({"$preview": "0xCAFE", "complete": "yes"})] {
+            assert_eq!(BinaryPreview::from_value(&loose), None, "{loose}");
+            let set: ChangeSet = serde_json::from_value(json!({ "deletes": [{"id": loose}] })).unwrap();
+            assert!(change_set_statements(Dialect::Mysql, None, "t", &set).unwrap_err().to_string().contains("Unsupported"));
+        }
 
         // SQLite can't hold an integer above i64::MAX: refused, not rounded to a real that could match another row
         let big: ChangeSet = serde_json::from_value(json!({ "deletes": [{"id": u64::MAX}] })).unwrap();

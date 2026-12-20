@@ -2,7 +2,7 @@ import { ArrowDown, ArrowUp, Code2, Filter, Plus, X } from 'lucide-react';
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { FilterColumn } from '../lib/filterComplete';
-import { FILTER_OPS, NO_VALUE_OPS, RAW_SQL, newRule, ruleLabel, type FilterOp, type FilterRule } from '../lib/filters';
+import { BINARY_OPS, FILTER_OPS, NO_VALUE_OPS, RAW_SQL, newRule, ruleLabel, type FilterOp, type FilterRule } from '../lib/filters';
 import { enumValues } from '../lib/columns';
 import ColumnPicker from './ColumnPicker';
 import { loadFilterUsage, rankColumns, rankOps, recordFilterUse, type FilterUsage } from '../lib/filterUsage';
@@ -236,7 +236,7 @@ function Grouped({ frequent, restItems, restLabel }: { frequent: readonly string
 function Floating({ x, y, onClose, children, width = 380 }: { x: number; y: number; onClose: (reason: DismissReason) => void; children: React.ReactNode; width?: number }) {
   const ref = useRef<HTMLDivElement>(null);
   // a form: stays open while you switch to another app (to copy a value)
-  useDismiss(ref, onClose, true, { closeOnBlur: false });
+  useDismiss(ref, onClose, { closeOnBlur: false });
   return createPortal(
     <div
       ref={ref}
@@ -283,9 +283,10 @@ function RuleEditor({
     usage,
     usageKey,
   );
-  const opOrder = rankOps(FILTER_OPS, usage);
   // a new filter starts on your most used column and operator
-  const [draft, setDraft] = useState<FilterRule>(() => saved ?? rule ?? newRule(columnOrder.frequent[0] ?? columns[0]?.name ?? RAW_SQL, opOrder.frequent[0] ?? '='));
+  const [draft, setDraft] = useState<FilterRule>(() => saved ?? rule ?? newRule(columnOrder.frequent[0] ?? columns[0]?.name ?? RAW_SQL, rankOps(FILTER_OPS, usage).frequent[0] ?? '='));
+  // a binary rule (bytes as `0x…`) offers only the operators that compare bytes, never its text
+  const opOrder = rankOps(draft.binary ? BINARY_OPS : FILTER_OPS, usage);
   // values to pick from: ENUM values from the type, else the most common values in the table
   const [suggestions, setSuggestions] = useState<string[]>([]);
   useEffect(() => {

@@ -78,7 +78,7 @@ export default function EnumList({ items, current, anchor, typed: typedFirst, on
   }, []);
   // nothing behind it scrolls while it is open; in the row panel a click outside, Escape or leaving the app
   // also cancels it (the grid handles those itself, so there it only blocks the wheel)
-  useDismiss(listRef, onCancel ?? ignore, true, { owner, wheel: 'block', closeOnBlur: !!onCancel });
+  useDismiss(listRef, onCancel ?? ignore, { owner, wheel: 'block', closeOnBlur: !!onCancel });
   // letters typed while the list is open jump to the next item starting with them
   const typed = useRef({ text: '', at: 0 });
 

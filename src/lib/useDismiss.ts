@@ -3,6 +3,8 @@ import { useEffect, type RefObject } from 'react';
 export type DismissReason = 'outside' | 'escape' | 'blur';
 
 export interface DismissOptions {
+  /** listen only while it is open (default true): for a menu that is always mounted, pass whether it shows */
+  active?: boolean;
   /** close when the window loses focus (default). Forms pass false: switching to another app to copy something must not close them. */
   closeOnBlur?: boolean;
   /** the element that opened it (a field, a button): a click on it is not "outside", so the opener can toggle it */
@@ -15,7 +17,7 @@ export interface DismissOptions {
  * Closes a floating element (menu, popover, list) on a click outside it, the wheel, Escape or window blur.
  * Uses pointerdown in the capture phase: the data grid cancels pointer events, so no mousedown would follow.
  */
-export function useDismiss(ref: RefObject<HTMLElement | null>, onClose: (reason: DismissReason) => void, active = true, { closeOnBlur = true, owner = null, wheel = 'close' }: DismissOptions = {}) {
+export function useDismiss(ref: RefObject<HTMLElement | null>, onClose: (reason: DismissReason) => void, { active = true, closeOnBlur = true, owner = null, wheel = 'close' }: DismissOptions = {}) {
   useEffect(() => {
     if (!active) return;
     const inside = (e: Event) => e.target instanceof Node && (!!ref.current?.contains(e.target) || !!owner?.contains(e.target));

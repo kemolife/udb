@@ -70,3 +70,57 @@ it('skips the measure when only the panel height changes and the text fits under
   expect(el.style.height).toBe(`${90 - 12}px`);
   act(() => root.unmount());
 });
+
+it('keeps growing after its tab is hidden, and keeps a height dragged by hand', () => {
+  let observed: ResizeObserverCallback = () => {};
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      constructor(cb: ResizeObserverCallback) {
+        observed = cb;
+      }
+      observe() {}
+      disconnect() {}
+    },
+  );
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const render = (value: string) => act(() => root.render(<GrowingTextarea value={value} maxLines={50} onChange={() => {}} />));
+  render('');
+  const el = host.querySelector('textarea')!;
+  let content = 100;
+  Object.defineProperty(el, 'scrollHeight', { get: () => content });
+  render('a');
+  expect(el.style.height).toBe('100px');
+
+  // the tab goes display: none, so the observer sees 0 × 0
+  const entry = (w: number, h: number) => [{ borderBoxSize: [{ inlineSize: w, blockSize: h }] }] as unknown as ResizeObserverEntry[];
+  act(() => observed(entry(0, 0), {} as ResizeObserver));
+  content = 200;
+  render('ab');
+  expect(el.style.height).toBe('200px');
+
+  // a click in the text leaves the height alone: it still grows
+  Object.defineProperty(el, 'offsetHeight', { configurable: true, get: () => 200 });
+  act(() => {
+    el.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+    window.dispatchEvent(new Event('pointerup'));
+  });
+  content = 300;
+  render('abc');
+  expect(el.style.height).toBe('300px');
+
+  // dragging the corner to 150px: from then on it keeps that height
+  Object.defineProperty(el, 'offsetHeight', { configurable: true, get: () => 150 });
+  act(() => {
+    el.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+    window.dispatchEvent(new Event('pointerup'));
+  });
+  el.style.height = '150px';
+  content = 400;
+  render('abcd');
+  expect(el.style.height).toBe('150px');
+  act(() => root.unmount());
+  host.remove();
+});
