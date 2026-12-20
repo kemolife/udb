@@ -1,4 +1,4 @@
-import { KeyRound, Link2, MoreHorizontal, Search } from 'lucide-react';
+import { KeyRound, Link2, MoreHorizontal, Search, X } from 'lucide-react';
 import { ResizeHandle, usePanelWidth } from '../lib/panelWidth';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -37,6 +37,7 @@ interface Props {
 /** Right panel: all fields of the selected row, editable like TablePlus. */
 export default function RowPanel({ columns, structure, row, selectedCount, getValue, rowState, editable, engine, onChange, isEdited, rowLabel, referencedBy = [] }: Props) {
   const [filter, setFilter] = useState('');
+  const findRef = useRef<HTMLInputElement>(null);
   const info = useMemo(() => new Map(structure?.columns.map((c) => [c.name, c]) ?? []), [structure]);
   const fkColumns = useMemo(() => new Set(structure?.foreignKeys.filter((f) => f.columns.length === 1).map((f) => f.columns[0]) ?? []), [structure]);
   const readOnly = !editable || rowState === 'deleted';
@@ -57,7 +58,29 @@ export default function RowPanel({ columns, structure, row, selectedCount, getVa
         </div>
         <div className="relative">
           <Search size={12} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-ink-3" />
-          <input className="field h-7 pl-7 text-[12px]" placeholder="Find field" value={filter} onChange={(e) => setFilter(e.target.value)} />
+          <input
+            ref={findRef}
+            className="field h-7 pl-7 pr-7 text-[12px]"
+            placeholder="Find field"
+            value={filter}
+            onChange={(e) => setFilter(e.target.value)}
+            onKeyDown={(e) => e.key === 'Escape' && filter && (e.stopPropagation(), setFilter(''))}
+            data-testid="row-find"
+          />
+          {filter && (
+            <button
+              className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-ink-3 hover:text-ink"
+              onClick={() => {
+                setFilter('');
+                findRef.current?.focus();
+              }}
+              aria-label="Clear search"
+              title="Clear (Esc)"
+              data-testid="row-find-clear"
+            >
+              <X size={12} />
+            </button>
+          )}
         </div>
       </div>
       {row == null ? (

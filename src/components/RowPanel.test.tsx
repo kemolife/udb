@@ -71,3 +71,26 @@ it('Escape closes the list without a change; NULL shows as a faint placeholder',
   expect(onChange).not.toHaveBeenCalled();
   act(() => root.unmount());
 });
+
+it('the ✕ in Find field clears the search; so does Escape', () => {
+  const { root } = mount('online');
+  const find = document.querySelector<HTMLInputElement>('[data-testid="row-find"]')!;
+  const type = (text: string) =>
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(find, text);
+      find.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+  const clear = () => document.querySelector<HTMLButtonElement>('[data-testid="row-find-clear"]');
+  expect(clear()).toBeNull();
+  type('stat');
+  act(() => clear()!.click());
+  expect(find.value).toBe('');
+  expect(clear()).toBeNull();
+  expect(document.activeElement).toBe(find);
+  type('nothing matches');
+  expect(document.querySelector('[data-testid="enum-field"]')).toBeNull();
+  act(() => find.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+  expect(find.value).toBe('');
+  expect(document.querySelector('[data-testid="enum-field"]')).not.toBeNull();
+  act(() => root.unmount());
+});
