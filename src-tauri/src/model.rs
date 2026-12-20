@@ -308,6 +308,38 @@ impl Param {
     }
 }
 
+/// The most bytes of a binary value a result carries (as hex in its preview)
+pub const BLOB_PREVIEW_BYTES: usize = 256;
+
+/// Binary data as `{"$preview": "0x…", "complete": bool}`: the first bytes in hex, marked so the preview text
+/// is never taken for the value (the app makes such cells read-only as text). `complete` says the hex holds
+/// every byte; only then can saving write it back as the bytes (see `preview_bytes`).
+pub(crate) fn preview_value(b: &[u8]) -> Value {
+    serde_json::json!({ "$preview": blob_preview(b), "complete": b.len() <= BLOB_PREVIEW_BYTES })
+}
+
+/// The first bytes of `b` in hex, `…` when there are more
+fn blob_preview(b: &[u8]) -> String {
+    let shown = &b[..b.len().min(BLOB_PREVIEW_BYTES)];
+    let more = if b.len() > BLOB_PREVIEW_BYTES { "…" } else { "" };
+    format!("0x{}{}", hex::encode_upper(shown), more)
+}
+
+/// The bytes of a binary value loaded as `{"$preview": "0x…", "complete": true}`. None for a preview cut
+/// short, and for any other value.
+pub fn preview_bytes(v: &Value) -> Option<Vec<u8>> {
+    let obj = v.as_object()?;
+    if obj.get("complete") != Some(&Value::Bool(true)) {
+        return None;
+    }
+    // a preview cut short ends in `…`, which is not hex, so it fails to decode even with a wrong flag
+    let hex = obj.get("$preview")?.as_str()?.strip_prefix("0x")?;
+    if hex.len() > 2 * BLOB_PREVIEW_BYTES {
+        return None;
+    }
+    hex::decode(hex).ok()
+}
+
 /// Tests compare params with plain JSON values
 #[cfg(test)]
 impl PartialEq<Value> for Param {

@@ -3,9 +3,9 @@ import { linter, lintGutter } from '@codemirror/lint';
 import { EditorView } from '@codemirror/view';
 import CodeMirror, { type ReactCodeMirrorRef } from '@uiw/react-codemirror';
 import { X } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { confirmDialog } from '../lib/api';
-import { checkJson, editorMode } from '../lib/fieldValues';
+import { editorMode, prettyJson } from '../lib/fieldValues';
 import { cx, MOD } from '../lib/ui';
 import { useIsDark } from '../lib/useIsDark';
 
@@ -36,12 +36,24 @@ export default function ValueEditor({ name, type, value, readOnly, readOnlyReaso
     setRefused(null);
   }, []);
   const dirty = text !== value;
-  // one parse per text, not per render
-  const { error, pretty } = useMemo(() => (mode === 'json' ? checkJson(text) : { error: null, pretty: null }), [mode, text]);
+  /** what the JSON linter found, and in which text: the status line shows it only while that is still the text */
+  const [lint, setLint] = useState<{ text: string; error: string | null } | null>(null);
+  const checked = lint !== null && lint.text === text ? lint : null;
+  // the editor's linter is the one JSON parse: it runs a moment after typing stops, and reports here too
+  const lintSource = useMemo(() => {
+    const parse = jsonParseLinter();
+    return (view: EditorView) => {
+      const found = parse(view);
+      setLint({ text: view.state.doc.toString(), error: found[0]?.message ?? null });
+      return found;
+    };
+  }, []);
 
   // the latest state for the key handler, which is added once
   const state = useRef({ dirty, text, readOnly });
-  state.current = { dirty, text, readOnly };
+  useLayoutEffect(() => {
+    state.current = { dirty, text, readOnly };
+  });
 
   const apply = useCallback(() => {
     const s = state.current;
@@ -103,8 +115,8 @@ export default function ValueEditor({ name, type, value, readOnly, readOnlyReaso
   }, []);
 
   const extensions = useMemo(
-    () => [...(mode === 'json' ? [json(), linter(jsonParseLinter(), { delay: 300 }), lintGutter()] : []), ...(wrap ? [EditorView.lineWrapping] : [])],
-    [mode, wrap],
+    () => [...(mode === 'json' ? [json(), linter(lintSource, { delay: 300 }), lintGutter()] : []), ...(wrap ? [EditorView.lineWrapping] : [])],
+    [mode, wrap, lintSource],
   );
 
   const lines = text === '' ? 0 : text.split('\n').length;
@@ -141,7 +153,17 @@ export default function ValueEditor({ name, type, value, readOnly, readOnlyReaso
             Wrap
           </button>
           {mode === 'json' && !readOnly && (
-            <button className="btn h-7 text-[11.5px]" disabled={pretty === null || pretty === text} onClick={() => pretty !== null && setText(pretty)} title="Indent the JSON" data-testid="value-format">
+            <button
+              className="btn h-7 text-[11.5px]"
+              // indented only on click, so typing never stringifies the whole value
+              disabled={checked?.error !== null || !/^\s*[[{]/.test(text)}
+              onClick={() => {
+                const pretty = prettyJson(text);
+                if (pretty !== null && pretty !== text) setText(pretty);
+              }}
+              title="Indent the JSON"
+              data-testid="value-format"
+            >
               Format
             </button>
           )}
@@ -168,7 +190,7 @@ export default function ValueEditor({ name, type, value, readOnly, readOnlyReaso
         <div className="flex items-center gap-3 border-t border-line px-4 py-2.5 text-[11.5px]">
           <div className="min-w-0 flex-1 truncate text-ink-3" data-testid="value-status">
             {lines} {lines === 1 ? 'line' : 'lines'} · {text.length} {text.length === 1 ? 'character' : 'characters'}
-            {mode === 'json' && text.trim() !== '' && (error ? <span className="ml-2 text-danger">{error}</span> : <span> · valid JSON</span>)}
+            {mode === 'json' && text.trim() !== '' && checked && (checked.error ? <span className="ml-2 text-danger">{checked.error}</span> : <span> · valid JSON</span>)}
             {refused && <span className="ml-2 text-danger" data-testid="value-refused">{refused}</span>}
           </div>
           {readOnly ? (

@@ -28,43 +28,57 @@ type Props = Omit<TextareaHTMLAttributes<HTMLTextAreaElement>, 'rows' | 'style'>
   /** the most it grows to, in lines; ignored when `scroller` is given */
   maxLines?: number;
   /**
-   * The container it scrolls in (e.g. a panel): it grows up to that container's visible height, so the whole
-   * value shows, and measuring keeps the container's scroll position.
+   * The container it scrolls in (e.g. a panel) and that container's visible height: it grows up to that height, so
+   * the whole value shows, and refits when it changes; measuring keeps the container's scroll position. The owner
+   * watches the container once for all its fields, so a resize doesn't run one observer per field.
    */
-  scroller?: HTMLElement | null;
-  /**
-   * The scroller's visible height, from its owner: it refits when this changes. The owner watches the scroller once
-   * for all its fields, so a resize doesn't run one observer per field.
-   */
-  scrollerHeight?: number;
+  scroller?: Scroller | null;
 };
+
+export interface Scroller {
+  el: HTMLElement;
+  height: number;
+}
 
 /**
  * A textarea as tall as its wrapped text (from `minLines` to `maxLines`, or the height of its `scroller`, then it scrolls).
- * Grows and shrinks while typing and when its width or `scrollerHeight` changes. Dragging its corner sets the
+ * Grows and shrinks while typing and when its width or the scroller's height changes. Dragging its corner sets the
  * height by hand: from then on it keeps that height.
  */
-export default function GrowingTextarea({ value, minLines = 2, maxLines = 12, scroller, scrollerHeight, className, ...rest }: Props) {
+export default function GrowingTextarea({ value, minLines = 2, maxLines = 12, scroller, className, ...rest }: Props) {
   const ref = useRef<HTMLTextAreaElement>(null);
   /** the height this component set last; any other height came from dragging the corner */
   const auto = useRef<number | null>(null);
   const handSized = useRef(false);
   /** padding and border, measured once per className (they come from it), so typing skips a style read */
   const chrome = useRef<{ className: string | undefined; value: ReturnType<typeof chromeOf> } | null>(null);
+  /** what the last measure was for */
+  const measured = useRef<{ value: string; min: number; width: number; cap: number } | null>(null);
 
   const fit = () => {
     const el = ref.current;
     if (!el || handSized.current) return;
-    // measuring sets the height to auto for a moment: keep the scroll position of what it sits in
-    const box = scroller;
-    const top = box?.scrollTop;
-    el.style.height = 'auto';
     if (!chrome.current || chrome.current.className !== className) chrome.current = { className, value: chromeOf(el) };
     const { chrome: pad, border } = chrome.current.value;
-    const h = fitHeight(el.scrollHeight + border, linesHeight(minLines, pad), box ? (scrollerHeight ?? box.clientHeight) - MARGIN : linesHeight(maxLines, pad));
+    const min = linesHeight(minLines, pad);
+    const cap = scroller ? scroller.height - MARGIN : linesHeight(maxLines, pad);
+    const width = el.offsetWidth;
+    // only the most it may grow to changed (e.g. the panel's height), and the text is under both the old and the
+    // new cap: its height stays, so it skips the measure (with a panel of fields, a resize measures only the long ones)
+    const last = measured.current;
+    if (last && auto.current !== null && last.value === value && last.min === min && last.width === width && auto.current < Math.min(last.cap, cap)) {
+      measured.current = { ...last, cap };
+      return;
+    }
+    // measuring sets the height to auto for a moment: keep the scroll position of what it sits in
+    const box = scroller?.el;
+    const top = box?.scrollTop;
+    el.style.height = 'auto';
+    const h = fitHeight(el.scrollHeight + border, min, cap);
     el.style.height = `${h}px`;
     if (box && top !== undefined) box.scrollTop = top;
     auto.current = h;
+    measured.current = { value, min, width, cap };
   };
 
   /** the latest `fit`, for the listeners set up once below (it reads `scroller`, which can arrive a render late) */
@@ -75,7 +89,7 @@ export default function GrowingTextarea({ value, minLines = 2, maxLines = 12, sc
   });
 
   // the scroller arrives a render later than the field (a parent's ref is set after its children's effects)
-  useLayoutEffect(() => fitRef.current(), [value, minLines, maxLines, scroller, scrollerHeight]);
+  useLayoutEffect(() => fitRef.current(), [value, minLines, maxLines, scroller?.el, scroller?.height]);
 
   useLayoutEffect(() => {
     const el = ref.current;

@@ -1,8 +1,7 @@
 //! SQL text generation. Identifiers are quoted per dialect, values are always bound parameters.
 
-use crate::drivers::sqlite::BLOB_PREVIEW_BYTES;
 use crate::error::{AppError, AppResult};
-use crate::model::{ChangeSet, PageRequest, Param, RowValues, SqlStatement};
+use crate::model::{preview_bytes, ChangeSet, PageRequest, Param, RowValues, SqlStatement};
 use serde::Serialize;
 use serde_json::Value;
 
@@ -93,7 +92,7 @@ fn key_condition(dialect: Dialect, key: &RowValues, params: &mut Vec<Param>) -> 
             if val.is_null() {
                 Ok(format!("{} IS NULL", dialect.quote_ident(col)))
             } else {
-                params.push(param(val)?);
+                params.push(param(dialect, val)?);
                 Ok(format!("{} = ?", dialect.quote_ident(col)))
             }
         })
@@ -101,30 +100,22 @@ fn key_condition(dialect: Dialect, key: &RowValues, params: &mut Vec<Param>) -> 
     Ok(parts.join(" AND "))
 }
 
-/// The bytes of a binary value loaded as `{"$preview": "0x…", "complete": true}`. None for a preview cut
-/// short, and for any other value.
-pub fn preview_bytes(v: &Value) -> Option<Vec<u8>> {
-    let obj = v.as_object()?;
-    if obj.get("complete") != Some(&Value::Bool(true)) {
-        return None;
-    }
-    // a preview cut short ends in `…`, which is not hex, so it fails to decode even with a wrong flag
-    let hex = obj.get("$preview")?.as_str()?.strip_prefix("0x")?;
-    if hex.len() > 2 * BLOB_PREVIEW_BYTES {
-        return None;
-    }
-    hex::decode(hex).ok()
-}
 
 /// A value bound as a parameter. A complete binary preview becomes its bytes; one cut short is refused, so its
 /// `0x…` text can never be written over the data or used to find a row. Any other object or array is refused too:
 /// the drivers only ever get plain values and bytes.
-fn param(v: &Value) -> AppResult<Param> {
+/// SQLite integers are 64-bit signed, so a larger one is refused there rather than rounded (as a key it could
+/// match another row).
+fn param(dialect: Dialect, v: &Value) -> AppResult<Param> {
     match v {
         Value::Object(obj) if obj.contains_key("$preview") => preview_bytes(v)
             .map(Param::Bytes)
             .ok_or_else(|| AppError::msg("Only a preview of this binary value is loaded, so it can't be written back or used to find the row.")),
-        _ => Param::scalar(v).ok_or_else(|| AppError::msg("Unsupported value: an object or a list")),
+        _ => match Param::scalar(v) {
+            Some(Param::UInt(u)) if dialect == Dialect::Sqlite => Err(AppError::msg(format!("{u} is too large for an SQLite integer"))),
+            Some(p) => Ok(p),
+            None => Err(AppError::msg("Unsupported value: an object or a list")),
+        },
     }
 }
 
@@ -178,7 +169,7 @@ pub fn change_set_statements(
                 }
                 Some(expr) => sets.push(format!("{col} = {expr}")),
                 None => {
-                    params.push(param(val)?);
+                    params.push(param(dialect, val)?);
                     sets.push(format!("{col} = ?"));
                 }
             }
@@ -200,7 +191,7 @@ pub fn change_set_statements(
                 Some("DEFAULT") if dialect == Dialect::Sqlite => continue,
                 Some(expr) => marks.push(expr.to_string()),
                 None => {
-                    params.push(param(val)?);
+                    params.push(param(dialect, val)?);
                     marks.push("?".into());
                 }
             }
@@ -366,6 +357,7 @@ pub fn is_read_only_statement(sql: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::BLOB_PREVIEW_BYTES;
 
     #[test]
     fn common_values_sample_the_table() {
@@ -446,6 +438,12 @@ mod tests {
         assert_eq!(preview_bytes(&json!({"$preview": long, "complete": true})), None);
         let full = format!("0x{}", "AB".repeat(BLOB_PREVIEW_BYTES));
         assert_eq!(preview_bytes(&json!({"$preview": full, "complete": true})).map(|b| b.len()), Some(BLOB_PREVIEW_BYTES));
+
+        // SQLite can't hold an integer above i64::MAX: refused, not rounded to a real that could match another row
+        let big: ChangeSet = serde_json::from_value(json!({ "deletes": [{"id": u64::MAX}] })).unwrap();
+        let err = change_set_statements(Dialect::Sqlite, None, "t", &big).unwrap_err().to_string();
+        assert!(err.contains("too large for an SQLite integer"), "{err}");
+        assert_eq!(change_set_statements(Dialect::Mysql, None, "t", &big).unwrap()[0].params, vec![Param::UInt(u64::MAX)]);
         let cut: ChangeSet = serde_json::from_value(json!({ "updates": [{ "key": {"id": 1}, "values": {"raw": {"$preview": "0xCAFE…", "complete": false}} }] })).unwrap();
         assert!(change_set_statements(Dialect::Sqlite, None, "t", &cut).is_err(), "a preview cut short is never written");
         let cut_key: ChangeSet = serde_json::from_value(json!({ "deletes": [{"id": {"$preview": "0xCAFE…", "complete": false}}] })).unwrap();

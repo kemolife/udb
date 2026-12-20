@@ -1,6 +1,6 @@
 //! Converting MySQL values to JSON for the grid, and JSON back to MySQL parameters.
 
-use crate::drivers::sqlite::preview_value;
+use crate::model::preview_value;
 use crate::model::Param;
 use mysql_async::consts::{ColumnFlags, ColumnType};
 use mysql_async::{Column, Value as MyValue};

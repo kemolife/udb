@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { checkJson, editorMode, fieldInfos, isBinaryType, specialValues, isTextLike, nowKeyword, prettyJson, valueOptions, type FieldInfo } from './fieldValues';
+import { editorMode, fieldInfos, isBinaryType, specialValues, isTextLike, nowKeyword, prettyJson, valueOptions, type FieldInfo } from './fieldValues';
 
 const field = (type: string, extra: Partial<FieldInfo> = {}): FieldInfo => ({ type, nullable: true, primaryKey: false, autoIncrement: false, defaultValue: null, ...extra });
 const kinds = (opts: { kind: string }[]) => opts.map((o) => o.kind);
@@ -74,9 +74,3 @@ describe('fieldInfos and specialValues', () => {
   });
 });
 
-it('checkJson: the error and the indented text from one parse', () => {
-  expect(checkJson('{"a":1}')).toEqual({ error: null, pretty: '{\n  "a": 1\n}' });
-  expect(checkJson('12')).toEqual({ error: null, pretty: null });
-  expect(checkJson('  ')).toEqual({ error: null, pretty: null });
-  expect(checkJson('{a:1}')).toEqual({ error: expect.any(String), pretty: null });
-});

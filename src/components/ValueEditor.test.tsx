@@ -1,14 +1,27 @@
 import { EditorView } from '@codemirror/view';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
-import { expect, it, vi } from 'vitest';
-import { jsonError } from '../lib/fieldValues';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import ValueEditor from './ValueEditor';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 // jsdom has no layout; CodeMirror measures text ranges
 Range.prototype.getClientRects ??= () => [] as unknown as DOMRectList;
 Range.prototype.getBoundingClientRect ??= () => new DOMRect();
+
+// the JSON check runs in the editor's linter, a moment after the text changes
+beforeEach(() => vi.useFakeTimers());
+afterEach(() => vi.useRealTimers());
+const lintRuns = () => act(() => vi.advanceTimersByTime(1000));
+/** what JSON.parse says about `text` */
+const parseError = (text: string) => {
+  try {
+    JSON.parse(text);
+    return null;
+  } catch (e) {
+    return (e as Error).message;
+  }
+};
 
 function mount(props: { value: string; type?: string; readOnly?: boolean }) {
   const onApply = vi.fn();
@@ -28,6 +41,8 @@ function mount(props: { value: string; type?: string; readOnly?: boolean }) {
 it('JSON: Format indents it, Apply hands the text back and closes', () => {
   const { root, q, view, onApply, onClose } = mount({ value: '{"id":1,"tags":["a"]}' });
   expect(q('value-mode-json')!.getAttribute('aria-pressed')).toBe('true');
+  expect(q('value-status')!.textContent).not.toContain('valid JSON'); // not checked yet
+  lintRuns();
   expect(q('value-status')!.textContent).toContain('valid JSON');
   expect(q<HTMLButtonElement>('value-apply')!.disabled).toBe(true);
   act(() => q('value-format')!.click());
@@ -41,7 +56,9 @@ it('JSON: Format indents it, Apply hands the text back and closes', () => {
 it('shows the JSON error; ⌘↵ applies, Escape without changes closes without applying', () => {
   const { root, q, type, key, onApply, onClose } = mount({ value: '{"a": 1}' });
   type('{"a": }');
-  expect(q('value-status')!.querySelector('.text-danger')!.textContent).toBe(jsonError('{"a": }'));
+  lintRuns();
+  expect(q('value-status')!.querySelector('.text-danger')!.textContent).toBe(parseError('{"a": }'));
+  expect(q<HTMLButtonElement>('value-format')!.disabled).toBe(true);
   expect(q('value-status')!.textContent).not.toContain('· valid JSON');
   key({ key: 'Enter', metaKey: true });
   expect(onApply).toHaveBeenCalledWith('{"a": }');
@@ -62,12 +79,6 @@ it('read only: no Apply, the text cannot change', () => {
   expect(q('value-apply')).toBeNull();
   expect(view().state.readOnly).toBe(true);
   act(() => root.unmount());
-});
-
-it('jsonError: null for valid or empty text, the parser message otherwise', () => {
-  expect(jsonError('{"a":[1,2]}')).toBeNull();
-  expect(jsonError('  ')).toBeNull();
-  expect(jsonError('{a:1}')).toEqual(expect.any(String));
 });
 
 it('keys typed in the editor do not reach the app: ⌘R, ⌘F and ⌘S of the data tab stay out', () => {

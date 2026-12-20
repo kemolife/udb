@@ -88,26 +88,6 @@ export function editorMode(type: string, text: string): 'json' | 'text' {
   return /^\s*json\b/i.test(type) || prettyJson(text) !== null ? 'json' : 'text';
 }
 
-/** The JSON.parse error of `text`, or null when it parses (or is empty). */
-export function jsonError(text: string): string | null {
-  return checkJson(text).error;
-}
-
-/**
- * The parser's message for text that isn't valid JSON (null when valid or empty), and the indented text for an
- * object or array (else null), from one parse: the value editor runs this on every keystroke.
- */
-export function checkJson(text: string): { error: string | null; pretty: string | null } {
-  const s = text.trim();
-  if (!s) return { error: null, pretty: null };
-  try {
-    const parsed: unknown = JSON.parse(s);
-    return { error: null, pretty: s.startsWith('{') || s.startsWith('[') ? JSON.stringify(parsed, null, 2) : null };
-  } catch (e) {
-    return { error: (e as Error).message, pretty: null };
-  }
-}
-
 /** The menu entries a field offers, in display order. */
 export function valueOptions(field: FieldInfo, engine: Engine, isNewRow: boolean, value: Cell): ValueOption[] {
   const out: ValueOption[] = [];
@@ -118,7 +98,8 @@ export function valueOptions(field: FieldInfo, engine: Engine, isNewRow: boolean
   if (isTextLike(field.type)) out.push({ kind: 'empty' });
   const now = nowKeyword(field.type);
   if (now) out.push({ kind: 'now', keyword: now });
-  if (typeof value === 'string' && prettyJson(value) !== null && prettyJson(value) !== value) out.push({ kind: 'pretty' });
+  const pretty = typeof value === 'string' ? prettyJson(value) : null;
+  if (pretty !== null && pretty !== value) out.push({ kind: 'pretty' });
   if (isTextLike(field.type)) out.push({ kind: 'file' });
   return out;
 }

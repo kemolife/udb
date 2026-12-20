@@ -42,38 +42,34 @@ export function toMarkdown(columns: ResultColumn[], rows: Cell[][]): string {
   return [head, sep, ...rows.map((r) => `| ${r.map(f).join(' | ')} |`)].join('\n') + '\n';
 }
 
-/** A cell in an INSERT. Binary data: a hex literal (both engines read it as bytes) when the preview holds every
- * byte, else NULL with a comment, since only the first bytes are loaded (see `cutShortBinary`). */
-function sqlValue(engine: Engine, v: Cell): string {
-  if (!isPreview(v)) return cellLiteral(engine, v);
-  return v.complete ? `X'${v.$preview.slice(2)}'` : `NULL /* binary value too long to export: ${v.$preview} */`;
-}
-
-/** How many binary values an SQL export writes as NULL: their preview is cut short, so the bytes aren't loaded */
-export function cutShortBinary(format: ExportFormat, rows: Cell[][]): number {
-  if (format !== 'sql') return 0;
-  return rows.reduce((n, r) => n + r.filter((v) => isPreview(v) && !v.complete).length, 0);
-}
-
-/** The warning to show after an SQL export that wrote binary values as NULL; null when there are none */
-function cutShortWarning(format: ExportFormat, rows: Cell[][]): string | null {
-  const n = cutShortBinary(format, rows);
-  return n ? `${n} binary value${n === 1 ? ' was' : 's were'} too long to export and ${n === 1 ? 'is' : 'are'} written as NULL` : null;
-}
-
 /** One INSERT per 100 rows */
 export function toSqlInsert(columns: ResultColumn[], rows: Cell[][], table: string, engine: Engine): string {
-  if (!rows.length) return '';
+  return sqlInsert(columns, rows, table, engine).text;
+}
+
+/**
+ * The INSERTs, and how many binary values they write as NULL. Binary data is a hex literal (both engines read it
+ * as bytes) when the preview holds every byte, else NULL with a comment, since only the first bytes are loaded.
+ */
+function sqlInsert(columns: ResultColumn[], rows: Cell[][], table: string, engine: Engine): { text: string; nulled: number } {
+  if (!rows.length) return { text: '', nulled: 0 };
+  let nulled = 0;
+  const value = (v: Cell) => {
+    if (!isPreview(v)) return cellLiteral(engine, v);
+    if (v.complete) return `X'${v.$preview.slice(2)}'`;
+    nulled++;
+    return `NULL /* binary value too long to export: ${v.$preview} */`;
+  };
   const cols = columns.map((c) => quoteIdent(engine, c.name)).join(', ');
   const out: string[] = [];
   for (let i = 0; i < rows.length; i += 100) {
     const values = rows
       .slice(i, i + 100)
-      .map((r) => `  (${r.map((v) => sqlValue(engine, v)).join(', ')})`)
+      .map((r) => `  (${r.map(value).join(', ')})`)
       .join(',\n');
     out.push(`INSERT INTO ${quoteIdent(engine, table)} (${cols}) VALUES\n${values};`);
   }
-  return out.join('\n\n') + '\n';
+  return { text: out.join('\n\n') + '\n', nulled };
 }
 
 /** Fixed-width text table, like the mysql command line client */
@@ -95,10 +91,14 @@ export function formatRows(
   table: string,
   engine: Engine,
 ): { text: string; warning: string | null } {
-  return { text: formatText(format, columns, rows, table, engine), warning: cutShortWarning(format, rows) };
+  if (format !== 'sql') return { text: formatText(format, columns, rows), warning: null };
+  const { text, nulled: n } = sqlInsert(columns, rows, table, engine);
+  // the count of what the text actually holds, so the warning can't disagree with the file
+  const warning = n ? `${n} binary value${n === 1 ? ' was' : 's were'} too long to export and ${n === 1 ? 'is' : 'are'} written as NULL` : null;
+  return { text, warning };
 }
 
-function formatText(format: ExportFormat, columns: ResultColumn[], rows: Cell[][], table: string, engine: Engine): string {
+function formatText(format: Exclude<ExportFormat, 'sql'>, columns: ResultColumn[], rows: Cell[][]): string {
   switch (format) {
     case 'csv':
       return toCsv(columns, rows);
@@ -108,8 +108,6 @@ function formatText(format: ExportFormat, columns: ResultColumn[], rows: Cell[][
       return toJson(columns, rows);
     case 'markdown':
       return toMarkdown(columns, rows);
-    case 'sql':
-      return toSqlInsert(columns, rows, table, engine);
     case 'text':
       return toTextTable(columns, rows);
   }

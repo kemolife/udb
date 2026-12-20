@@ -7,7 +7,6 @@ use serde_json::Value;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
-pub(crate) const BLOB_PREVIEW_BYTES: usize = 256;
 
 pub struct SqliteSession {
     conn: Arc<Mutex<Connection>>,
@@ -400,7 +399,7 @@ fn run_query(c: &Connection, sql: &str, params: &[rusqlite::types::Value], max_r
     Ok(QueryResult { columns, rows: rows_out, affected_rows: None, elapsed_ms: start.elapsed().as_millis() as u64, truncated, ..Default::default() })
 }
 
-/// The value as JSON. A blob becomes a preview (see `preview_value`): any column can hold one in SQLite,
+/// The value as JSON. A blob becomes a preview (see `model::preview_value`): any column can hold one in SQLite,
 /// whatever its declared type.
 pub(crate) fn sqlite_to_json(v: ValueRef) -> Value {
     match v {
@@ -412,19 +411,6 @@ pub(crate) fn sqlite_to_json(v: ValueRef) -> Value {
     }
 }
 
-/// Binary data as `{"$preview": "0x…", "complete": bool}`: the first bytes in hex, marked so the preview text
-/// is never taken for the value (the app makes such cells read-only as text). `complete` says the hex holds
-/// every byte; only then can saving write it back as the bytes (see `sqlgen::preview_bytes`).
-pub(crate) fn preview_value(b: &[u8]) -> Value {
-    serde_json::json!({ "$preview": blob_preview(b), "complete": b.len() <= BLOB_PREVIEW_BYTES })
-}
-
-/// The first bytes of `b` in hex, `…` when there are more
-pub(crate) fn blob_preview(b: &[u8]) -> String {
-    let shown = &b[..b.len().min(BLOB_PREVIEW_BYTES)];
-    let more = if b.len() > BLOB_PREVIEW_BYTES { "…" } else { "" };
-    format!("0x{}{}", hex::encode_upper(shown), more)
-}
 
 fn param_to_sqlite(p: &Param) -> rusqlite::types::Value {
     use rusqlite::types::Value as V;
@@ -432,8 +418,8 @@ fn param_to_sqlite(p: &Param) -> rusqlite::types::Value {
         Param::Null => V::Null,
         Param::Bool(b) => V::Integer(*b as i64),
         Param::Int(i) => V::Integer(*i),
-        // SQLite integers are 64-bit signed: a larger one is stored as a real
-        Param::UInt(u) => V::Real(*u as f64),
+        // sqlgen refuses one above i64::MAX for SQLite (see `sqlgen::param`), so this always fits
+        Param::UInt(u) => V::Integer(i64::try_from(*u).unwrap_or(i64::MAX)),
         Param::Float(f) => V::Real(*f),
         Param::Text(s) => V::Text(s.clone()),
         Param::Bytes(b) => V::Blob(b.clone()),
