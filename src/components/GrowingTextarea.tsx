@@ -32,14 +32,19 @@ type Props = Omit<TextareaHTMLAttributes<HTMLTextAreaElement>, 'rows' | 'style'>
    * value shows, and measuring keeps the container's scroll position.
    */
   scroller?: HTMLElement | null;
+  /**
+   * The scroller's visible height, from its owner: it refits when this changes. The owner watches the scroller once
+   * for all its fields, so a resize doesn't run one observer per field.
+   */
+  scrollerHeight?: number;
 };
 
 /**
  * A textarea as tall as its wrapped text (from `minLines` to `maxLines`, or the height of its `scroller`, then it scrolls).
- * Grows and shrinks while typing and when its width or its scroller's height changes. Dragging its corner sets the
+ * Grows and shrinks while typing and when its width or `scrollerHeight` changes. Dragging its corner sets the
  * height by hand: from then on it keeps that height.
  */
-export default function GrowingTextarea({ value, minLines = 2, maxLines = 12, scroller, className, ...rest }: Props) {
+export default function GrowingTextarea({ value, minLines = 2, maxLines = 12, scroller, scrollerHeight, className, ...rest }: Props) {
   const ref = useRef<HTMLTextAreaElement>(null);
   /** the height this component set last; any other height came from dragging the corner */
   const auto = useRef<number | null>(null);
@@ -56,7 +61,7 @@ export default function GrowingTextarea({ value, minLines = 2, maxLines = 12, sc
     el.style.height = 'auto';
     if (!chrome.current || chrome.current.className !== className) chrome.current = { className, value: chromeOf(el) };
     const { chrome: pad, border } = chrome.current.value;
-    const h = fitHeight(el.scrollHeight + border, linesHeight(minLines, pad), box ? box.clientHeight - MARGIN : linesHeight(maxLines, pad));
+    const h = fitHeight(el.scrollHeight + border, linesHeight(minLines, pad), box ? (scrollerHeight ?? box.clientHeight) - MARGIN : linesHeight(maxLines, pad));
     el.style.height = `${h}px`;
     if (box && top !== undefined) box.scrollTop = top;
     auto.current = h;
@@ -70,7 +75,7 @@ export default function GrowingTextarea({ value, minLines = 2, maxLines = 12, sc
   });
 
   // the scroller arrives a render later than the field (a parent's ref is set after its children's effects)
-  useLayoutEffect(() => fitRef.current(), [value, minLines, maxLines, scroller]);
+  useLayoutEffect(() => fitRef.current(), [value, minLines, maxLines, scroller, scrollerHeight]);
 
   useLayoutEffect(() => {
     const el = ref.current;
@@ -84,18 +89,6 @@ export default function GrowingTextarea({ value, minLines = 2, maxLines = 12, sc
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
-
-  // the scroller's height is the most it may grow to: refit when that changes (window resize, a bar opening above it)
-  useLayoutEffect(() => {
-    if (!scroller || typeof ResizeObserver === 'undefined') return;
-    let height = scroller.clientHeight;
-    const ro = new ResizeObserver(() => {
-      if (scroller.clientHeight !== height) fitRef.current();
-      height = scroller.clientHeight;
-    });
-    ro.observe(scroller);
-    return () => ro.disconnect();
-  }, [scroller]);
 
   return <textarea ref={ref} rows={minLines} value={value} className={cx(className, 'resize-y py-1 leading-[18px]')} {...rest} />;
 }

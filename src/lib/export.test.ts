@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cutShortWarning, forClaude, guessTable, toCsv, toJson, toMarkdown, toSqlInsert, toTextTable, toTsv } from './export';
+import { formatRows, forClaude, guessTable, toCsv, toJson, toMarkdown, toSqlInsert, toTextTable, toTsv } from './export';
 
 const cols = [{ name: 'id', typeName: 'int' }, { name: 'note', typeName: 'text' }];
 
@@ -55,8 +55,9 @@ it('binary previews: their 0x… text in text formats, a hex literal in SQL when
 
 it('warns when an SQL export writes binary values cut short as NULL', () => {
   const rows = [[{ $preview: '0xCAFE', complete: true }], [{ $preview: '0xCAFE…', complete: false }], [{ $preview: '0xBEEF…', complete: false }]];
-  expect(cutShortWarning('sql', rows)).toBe('2 binary values were too long to export and are written as NULL');
-  expect(cutShortWarning('sql', rows.slice(0, 2))).toBe('1 binary value was too long to export and is written as NULL');
-  expect(cutShortWarning('sql', rows.slice(0, 1))).toBeNull();
-  expect(cutShortWarning('csv', rows)).toBeNull();
+  const warning = (format: 'sql' | 'csv', r: typeof rows) => formatRows(format, [{ name: 'b', typeName: 'BLOB' }], r, 't', 'sqlite').warning;
+  expect(warning('sql', rows)).toBe('2 binary values were too long to export and are written as NULL');
+  expect(warning('sql', rows.slice(0, 2))).toBe('1 binary value was too long to export and is written as NULL');
+  expect(warning('sql', rows.slice(0, 1))).toBeNull();
+  expect(warning('csv', rows)).toBeNull();
 });

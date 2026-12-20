@@ -7,15 +7,11 @@ import GrowingTextarea, { linesHeight } from './GrowingTextarea';
 
 afterEach(() => vi.unstubAllGlobals());
 
-it('grows to the scroller it got a render late, and refits when the scroller changes height', () => {
-  const observed = new Map<Element, () => void>();
+it('grows to the scroller it got a render late, and refits when the scroller height it is given changes', () => {
   vi.stubGlobal(
     'ResizeObserver',
     class {
-      constructor(private cb: () => void) {}
-      observe(el: Element) {
-        observed.set(el, this.cb);
-      }
+      observe() {}
       disconnect() {}
     },
   );
@@ -25,7 +21,7 @@ it('grows to the scroller it got a render late, and refits when the scroller cha
   const host = document.createElement('div');
   const root = createRoot(host);
   const render = (box: HTMLElement | null, value = 'a long value') =>
-    act(() => root.render(<GrowingTextarea value={value} scroller={box} onChange={() => {}} />));
+    act(() => root.render(<GrowingTextarea value={value} scroller={box} scrollerHeight={box ? boxHeight : undefined} onChange={() => {}} />));
 
   render(null, '');
   const el = host.querySelector('textarea')!;
@@ -36,9 +32,9 @@ it('grows to the scroller it got a render late, and refits when the scroller cha
   render(scroller);
   expect(el.style.height).toBe('488px');
 
-  // e.g. the find bar opening above the fields: no window resize
+  // e.g. the find bar opening above the fields: the panel passes the new height
   boxHeight = 400;
-  act(() => observed.get(scroller)!());
+  render(scroller);
   expect(el.style.height).toBe('388px');
   act(() => root.unmount());
 });

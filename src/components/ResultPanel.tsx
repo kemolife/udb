@@ -1,7 +1,7 @@
 import { AlertTriangle, Check, ChevronDown, ChevronLeft, ChevronRight, Copy, Download, History as HistoryIcon, Loader2, Sparkles } from 'lucide-react';
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { explainSqlError } from '../lib/sqlAssist';
-import { EXPORT_FORMATS, cutShortWarning, exportRows, forClaude, formatRows, guessTable, type ExportFormat } from '../lib/export';
+import { EXPORT_FORMATS, exportRows, forClaude, formatRows, guessTable, type ExportFormat } from '../lib/export';
 import type { Engine, QueryResult } from '../lib/types';
 import { cx, formatCount } from '../lib/ui';
 import { useDismiss } from '../lib/useDismiss';
@@ -67,7 +67,7 @@ export default function ResultPanel({
 
   const text = useMemo(() => {
     if (!result || !hasRows || view === 'grid' || view === 'fields') return '';
-    return view === 'json' ? formatRows('json', result.columns, result.rows, table, engine) : formatRows('text', result.columns, result.rows, table, engine);
+    return formatRows(view === 'json' ? 'json' : 'text', result.columns, result.rows, table, engine).text;
   }, [result, hasRows, view, table, engine]);
 
   const copy = async (label: string, value: string) => {
@@ -192,8 +192,8 @@ export default function ResultPanel({
                   <div className="my-1 h-px bg-line" />
                   {EXPORT_FORMATS.map((f) => (
                     <button key={f.format} className={item} onClick={() => {
-                      void copy(f.label, formatRows(f.format, result.columns, result.rows, table, engine));
-                      const warning = cutShortWarning(f.format, result.rows);
+                      const { text, warning } = formatRows(f.format, result.columns, result.rows, table, engine);
+                      void copy(f.label, text);
                       if (warning) toast(warning, 'error');
                     }}>
                       {f.label}

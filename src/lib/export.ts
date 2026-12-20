@@ -56,7 +56,7 @@ export function cutShortBinary(format: ExportFormat, rows: Cell[][]): number {
 }
 
 /** The warning to show after an SQL export that wrote binary values as NULL; null when there are none */
-export function cutShortWarning(format: ExportFormat, rows: Cell[][]): string | null {
+function cutShortWarning(format: ExportFormat, rows: Cell[][]): string | null {
   const n = cutShortBinary(format, rows);
   return n ? `${n} binary value${n === 1 ? ' was' : 's were'} too long to export and ${n === 1 ? 'is' : 'are'} written as NULL` : null;
 }
@@ -87,7 +87,18 @@ export function toTextTable(columns: ResultColumn[], rows: Cell[][]): string {
   return [line, row(columns.map((c) => c.name)), line, ...cells.map(row), line].join('\n') + '\n';
 }
 
-export function formatRows(format: ExportFormat, columns: ResultColumn[], rows: Cell[][], table: string, engine: Engine): string {
+/** Rows as text in an export format, with the warning to show when the text leaves values out (else null) */
+export function formatRows(
+  format: ExportFormat,
+  columns: ResultColumn[],
+  rows: Cell[][],
+  table: string,
+  engine: Engine,
+): { text: string; warning: string | null } {
+  return { text: formatText(format, columns, rows, table, engine), warning: cutShortWarning(format, rows) };
+}
+
+function formatText(format: ExportFormat, columns: ResultColumn[], rows: Cell[][], table: string, engine: Engine): string {
   switch (format) {
     case 'csv':
       return toCsv(columns, rows);
@@ -143,20 +154,20 @@ export async function exportRows(
       if (!path) return;
       const ext = path.split('.').pop()?.toLowerCase();
       const format = EXPORT_FORMATS.find((f) => f.ext === ext)?.format ?? first.format;
-      await api.writeTextFile(path, formatRows(format, columns, rows, table, engine));
+      const { text, warning } = formatRows(format, columns, rows, table, engine);
+      await api.writeTextFile(path, text);
       toast(`Exported ${rows.length} rows to ${path.split('/').pop()}`, 'success');
-      const warning = cutShortWarning(format, rows);
       if (warning) toast(warning, 'error');
     } else {
       const format = opts.format ?? 'csv';
       const ext = EXPORT_FORMATS.find((f) => f.format === format)!.ext;
-      const blob = new Blob([formatRows(format, columns, rows, table, engine)], { type: 'text/plain' });
+      const { text, warning } = formatRows(format, columns, rows, table, engine);
+      const blob = new Blob([text], { type: 'text/plain' });
       const a = document.createElement('a');
       a.href = URL.createObjectURL(blob);
       a.download = `${name}.${ext}`;
       a.click();
       URL.revokeObjectURL(a.href);
-      const warning = cutShortWarning(format, rows);
       if (warning) toast(warning, 'error');
     }
   } catch (e) {

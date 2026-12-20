@@ -7,7 +7,7 @@ use serde_json::Value;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
-const BLOB_PREVIEW_BYTES: usize = 256;
+pub(crate) const BLOB_PREVIEW_BYTES: usize = 256;
 
 pub struct SqliteSession {
     conn: Arc<Mutex<Connection>>,
@@ -428,17 +428,15 @@ pub(crate) fn blob_preview(b: &[u8]) -> String {
 
 fn param_to_sqlite(p: &Param) -> rusqlite::types::Value {
     use rusqlite::types::Value as V;
-    let v = match p {
-        Param::Bytes(b) => return V::Blob(b.clone()),
-        Param::Value(v) => v,
-    };
-    match v {
-        Value::Null => V::Null,
-        Value::Bool(b) => V::Integer(*b as i64),
-        Value::Number(n) => n.as_i64().map(V::Integer).unwrap_or_else(|| V::Real(n.as_f64().unwrap_or(0.0))),
-        Value::String(s) => V::Text(s.clone()),
-        // sqlgen never passes an object or array (see `sqlgen::param`)
-        Value::Array(_) | Value::Object(_) => unreachable!("sqlgen refuses objects and arrays"),
+    match p {
+        Param::Null => V::Null,
+        Param::Bool(b) => V::Integer(*b as i64),
+        Param::Int(i) => V::Integer(*i),
+        // SQLite integers are 64-bit signed: a larger one is stored as a real
+        Param::UInt(u) => V::Real(*u as f64),
+        Param::Float(f) => V::Real(*f),
+        Param::Text(s) => V::Text(s.clone()),
+        Param::Bytes(b) => V::Blob(b.clone()),
     }
 }
 

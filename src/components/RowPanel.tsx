@@ -1,6 +1,6 @@
 import { KeyRound, Link2, Maximize2, MoreHorizontal, Search, X } from 'lucide-react';
 import { ResizeHandle, usePanelWidth } from '../lib/panelWidth';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { pickTextFileContent } from '../lib/api';
 import { canOpenInEditor, fieldInfos, prettyJson, specialValues, valueOptions, type FieldInfo, type ValueOption } from '../lib/fieldValues';
@@ -42,6 +42,16 @@ export default function RowPanel({ columns, structure, row, selectedCount, getVa
   const findRef = useRef<HTMLInputElement>(null);
   // the fields scroll here: a long value grows up to its visible height (state, not a ref: the fields refit when it is set)
   const [fieldsEl, setFieldsEl] = useState<HTMLDivElement | null>(null);
+  // the fields' visible height (window resize, the find bar): watched here once, so the text fields refit from it
+  const [fieldsHeight, setFieldsHeight] = useState<number | undefined>(undefined);
+  useLayoutEffect(() => {
+    if (!fieldsEl) return;
+    setFieldsHeight(fieldsEl.clientHeight);
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(() => setFieldsHeight(fieldsEl.clientHeight));
+    ro.observe(fieldsEl);
+    return () => ro.disconnect();
+  }, [fieldsEl]);
   const fields = useMemo(() => fieldInfos(columns, structure), [columns, structure]);
   const fkColumns = useMemo(() => new Set(structure?.foreignKeys.filter((f) => f.columns.length === 1).map((f) => f.columns[0]) ?? []), [structure]);
   const readOnly = !editable || rowState === 'deleted';
@@ -105,6 +115,7 @@ export default function RowPanel({ columns, structure, row, selectedCount, getVa
                 value={getValue(row, i)}
                 readOnly={readOnly}
                 scroller={fieldsEl}
+                scrollerHeight={fieldsHeight}
                 onOpenEditor={onOpenEditor && (() => onOpenEditor(i))}
                 onCommit={(v) => onChange(i, v)}
               />
@@ -150,11 +161,12 @@ interface FieldProps {
   readOnly: boolean;
   /** the list of fields, which scrolls */
   scroller: HTMLDivElement | null;
+  scrollerHeight: number | undefined;
   onCommit: (v: Cell) => void;
   onOpenEditor?: () => void;
 }
 
-function Field({ name, info, foreignKey, edited, engine, isNewRow, value, readOnly, scroller, onCommit, onOpenEditor }: FieldProps) {
+function Field({ name, info, foreignKey, edited, engine, isNewRow, value, readOnly, scroller, scrollerHeight, onCommit, onOpenEditor }: FieldProps) {
   const expr = isSqlExpr(value) ? value.$expr : null;
   // binary data: only a preview is loaded, so it can't be typed over (NULL and loading a file still work)
   const preview = isPreview(value);
@@ -231,6 +243,7 @@ function Field({ name, info, foreignKey, edited, engine, isNewRow, value, readOn
             className={inputClass}
             // the whole value, up to the visible height of the panel: only very large values scroll inside the field
             scroller={scroller}
+            scrollerHeight={scrollerHeight}
             value={draft}
             placeholder={placeholder}
             readOnly={textReadOnly}

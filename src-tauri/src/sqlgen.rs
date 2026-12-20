@@ -1,5 +1,6 @@
 //! SQL text generation. Identifiers are quoted per dialect, values are always bound parameters.
 
+use crate::drivers::sqlite::BLOB_PREVIEW_BYTES;
 use crate::error::{AppError, AppResult};
 use crate::model::{ChangeSet, PageRequest, Param, RowValues, SqlStatement};
 use serde::Serialize;
@@ -107,7 +108,12 @@ pub fn preview_bytes(v: &Value) -> Option<Vec<u8>> {
     if obj.get("complete") != Some(&Value::Bool(true)) {
         return None;
     }
-    hex::decode(obj.get("$preview")?.as_str()?.strip_prefix("0x")?).ok()
+    // a preview cut short ends in `…`, which is not hex, so it fails to decode even with a wrong flag
+    let hex = obj.get("$preview")?.as_str()?.strip_prefix("0x")?;
+    if hex.len() > 2 * BLOB_PREVIEW_BYTES {
+        return None;
+    }
+    hex::decode(hex).ok()
 }
 
 /// A value bound as a parameter. A complete binary preview becomes its bytes; one cut short is refused, so its
@@ -118,8 +124,7 @@ fn param(v: &Value) -> AppResult<Param> {
         Value::Object(obj) if obj.contains_key("$preview") => preview_bytes(v)
             .map(Param::Bytes)
             .ok_or_else(|| AppError::msg("Only a preview of this binary value is loaded, so it can't be written back or used to find the row.")),
-        Value::Object(_) | Value::Array(_) => Err(AppError::msg("Unsupported value: an object or a list")),
-        _ => Ok(Param::Value(v.clone())),
+        _ => Param::scalar(v).ok_or_else(|| AppError::msg("Unsupported value: an object or a list")),
     }
 }
 
@@ -236,16 +241,14 @@ pub fn preview_sql(stmt: &SqlStatement) -> String {
 }
 
 fn literal(p: &Param) -> String {
-    let v = match p {
-        Param::Bytes(b) => return format!("X'{}'", hex::encode_upper(b)),
-        Param::Value(v) => v,
-    };
-    match v {
-        Value::Null => "NULL".into(),
-        Value::Bool(b) => if *b { "1" } else { "0" }.into(),
-        Value::Number(n) => n.to_string(),
-        Value::String(s) => format!("'{}'", s.replace('\'', "''")),
-        other => format!("'{}'", other.to_string().replace('\'', "''")),
+    match p {
+        Param::Null => "NULL".into(),
+        Param::Bool(b) => if *b { "1" } else { "0" }.into(),
+        Param::Int(i) => i.to_string(),
+        Param::UInt(u) => u.to_string(),
+        Param::Float(f) => serde_json::Number::from_f64(*f).map_or_else(|| "NULL".into(), |n| n.to_string()),
+        Param::Text(s) => format!("'{}'", s.replace('\'', "''")),
+        Param::Bytes(b) => format!("X'{}'", hex::encode_upper(b)),
     }
 }
 
@@ -437,6 +440,12 @@ mod tests {
         let st = change_set_statements(Dialect::Sqlite, None, "t", &full).unwrap();
         assert_eq!(st[0].params, vec![Param::Bytes(vec![0x00, 0xFF]), Param::Bytes(vec![0xCA, 0xFE])], "complete previews bind as their bytes");
         assert_eq!(preview_sql(&st[0]), "UPDATE \"t\" SET \"raw\" = X'00FF' WHERE \"id\" = X'CAFE'");
+        // a wrong `complete` flag can't make a cut-short or oversized preview count as the bytes
+        assert_eq!(preview_bytes(&json!({"$preview": "0xCAFE…", "complete": true})), None);
+        let long = format!("0x{}", "AB".repeat(BLOB_PREVIEW_BYTES + 1));
+        assert_eq!(preview_bytes(&json!({"$preview": long, "complete": true})), None);
+        let full = format!("0x{}", "AB".repeat(BLOB_PREVIEW_BYTES));
+        assert_eq!(preview_bytes(&json!({"$preview": full, "complete": true})).map(|b| b.len()), Some(BLOB_PREVIEW_BYTES));
         let cut: ChangeSet = serde_json::from_value(json!({ "updates": [{ "key": {"id": 1}, "values": {"raw": {"$preview": "0xCAFE…", "complete": false}} }] })).unwrap();
         assert!(change_set_statements(Dialect::Sqlite, None, "t", &cut).is_err(), "a preview cut short is never written");
         let cut_key: ChangeSet = serde_json::from_value(json!({ "deletes": [{"id": {"$preview": "0xCAFE…", "complete": false}}] })).unwrap();

@@ -110,24 +110,13 @@ pub(super) fn mysql_to_json(v: &MyValue, col: &Column) -> Value {
 }
 
 pub(super) fn param_to_mysql(p: &Param) -> MyValue {
-    let v = match p {
-        Param::Bytes(b) => return MyValue::Bytes(b.clone()),
-        Param::Value(v) => v,
-    };
-    match v {
-        Value::Null => MyValue::NULL,
-        Value::Bool(b) => MyValue::Int(*b as i64),
-        Value::Number(n) => {
-            if let Some(i) = n.as_i64() {
-                MyValue::Int(i)
-            } else if let Some(u) = n.as_u64() {
-                MyValue::UInt(u)
-            } else {
-                MyValue::Double(n.as_f64().unwrap_or(0.0))
-            }
-        }
-        Value::String(s) => MyValue::Bytes(s.clone().into_bytes()),
-        // sqlgen never passes an object or array (see `sqlgen::param`)
-        Value::Array(_) | Value::Object(_) => unreachable!("sqlgen refuses objects and arrays"),
+    match p {
+        Param::Null => MyValue::NULL,
+        Param::Bool(b) => MyValue::Int(*b as i64),
+        Param::Int(i) => MyValue::Int(*i),
+        Param::UInt(u) => MyValue::UInt(*u),
+        Param::Float(f) => MyValue::Double(*f),
+        Param::Text(s) => MyValue::Bytes(s.clone().into_bytes()),
+        Param::Bytes(b) => MyValue::Bytes(b.clone()),
     }
 }

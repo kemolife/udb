@@ -90,12 +90,21 @@ export function editorMode(type: string, text: string): 'json' | 'text' {
 
 /** The JSON.parse error of `text`, or null when it parses (or is empty). */
 export function jsonError(text: string): string | null {
-  if (!text.trim()) return null;
+  return checkJson(text).error;
+}
+
+/**
+ * The parser's message for text that isn't valid JSON (null when valid or empty), and the indented text for an
+ * object or array (else null), from one parse: the value editor runs this on every keystroke.
+ */
+export function checkJson(text: string): { error: string | null; pretty: string | null } {
+  const s = text.trim();
+  if (!s) return { error: null, pretty: null };
   try {
-    JSON.parse(text);
-    return null;
+    const parsed: unknown = JSON.parse(s);
+    return { error: null, pretty: s.startsWith('{') || s.startsWith('[') ? JSON.stringify(parsed, null, 2) : null };
   } catch (e) {
-    return (e as Error).message;
+    return { error: (e as Error).message, pretty: null };
   }
 }
 

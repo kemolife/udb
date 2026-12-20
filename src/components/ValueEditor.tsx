@@ -5,7 +5,7 @@ import CodeMirror, { type ReactCodeMirrorRef } from '@uiw/react-codemirror';
 import { X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { confirmDialog } from '../lib/api';
-import { editorMode, jsonError, prettyJson } from '../lib/fieldValues';
+import { checkJson, editorMode } from '../lib/fieldValues';
 import { cx, MOD } from '../lib/ui';
 import { useIsDark } from '../lib/useIsDark';
 
@@ -36,8 +36,8 @@ export default function ValueEditor({ name, type, value, readOnly, readOnlyReaso
     setRefused(null);
   }, []);
   const dirty = text !== value;
-  const error = mode === 'json' ? jsonError(text) : null;
-  const pretty = mode === 'json' ? prettyJson(text) : null;
+  // one parse per text, not per render
+  const { error, pretty } = useMemo(() => (mode === 'json' ? checkJson(text) : { error: null, pretty: null }), [mode, text]);
 
   // the latest state for the key handler, which is added once
   const state = useRef({ dirty, text, readOnly });

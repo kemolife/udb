@@ -277,20 +277,42 @@ pub struct SqlStatement {
     pub params: Vec<Param>,
 }
 
-/// A bound parameter: a plain JSON value (never an object or array: sqlgen refuses those), or bytes from a
-/// complete binary preview
+/// A bound parameter: a scalar, or bytes from a complete binary preview. It has no object or list variant, so
+/// sqlgen has to refuse those before anything reaches a driver.
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(untagged)]
 pub enum Param {
-    Value(Value),
+    Null,
+    Bool(bool),
+    Int(i64),
+    UInt(u64),
+    Float(f64),
+    Text(String),
     Bytes(Vec<u8>),
+}
+
+impl Param {
+    /// The parameter for a JSON value; None for an object or a list
+    pub fn scalar(v: &Value) -> Option<Param> {
+        Some(match v {
+            Value::Null => Param::Null,
+            Value::Bool(b) => Param::Bool(*b),
+            Value::Number(n) => match (n.as_i64(), n.as_u64()) {
+                (Some(i), _) => Param::Int(i),
+                (None, Some(u)) => Param::UInt(u),
+                _ => Param::Float(n.as_f64().unwrap_or(0.0)),
+            },
+            Value::String(s) => Param::Text(s.clone()),
+            Value::Array(_) | Value::Object(_) => return None,
+        })
+    }
 }
 
 /// Tests compare params with plain JSON values
 #[cfg(test)]
 impl PartialEq<Value> for Param {
     fn eq(&self, other: &Value) -> bool {
-        matches!(self, Param::Value(v) if v == other)
+        Param::scalar(other).as_ref() == Some(self)
     }
 }
 
