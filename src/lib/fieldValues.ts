@@ -51,9 +51,25 @@ export function isBinaryType(type: string): boolean {
   return /^\s*((tiny|medium|long)?blob|(var)?binary|bit\b|geometry|point|linestring|polygon|multi(point|linestring|polygon)|geometrycollection)/i.test(type);
 }
 
+/** Columns the value editor opens: text and JSON. ENUM picks from a list, and binary values are only a 0x… preview. */
+export function canOpenInEditor(type: string): boolean {
+  return !/^\s*enum\s*\(/i.test(type) && isTextLike(type) && !isBinaryType(type);
+}
+
 /** How the value editor shows a value: JSON for JSON columns and text holding a JSON object or array. */
 export function editorMode(type: string, text: string): 'json' | 'text' {
   return /^\s*json\b/i.test(type) || prettyJson(text) !== null ? 'json' : 'text';
+}
+
+/** The JSON.parse error of `text`, or null when it parses (or is empty). */
+export function jsonError(text: string): string | null {
+  if (!text.trim()) return null;
+  try {
+    JSON.parse(text);
+    return null;
+  } catch (e) {
+    return (e as Error).message;
+  }
 }
 
 /** The menu entries a field offers, in display order. */

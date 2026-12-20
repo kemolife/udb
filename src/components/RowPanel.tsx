@@ -3,7 +3,7 @@ import { ResizeHandle, usePanelWidth } from '../lib/panelWidth';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { pickTextFileContent } from '../lib/api';
-import { isBinaryType, isTextLike, prettyJson, valueOptions, type FieldInfo, type ValueOption } from '../lib/fieldValues';
+import { canOpenInEditor, prettyJson, valueOptions, type FieldInfo, type ValueOption } from '../lib/fieldValues';
 import { useDismiss } from '../lib/useDismiss';
 import { useApp } from '../store/app';
 import { isSqlExpr, type Cell, type Engine, type ResultColumn, type TableStructure } from '../lib/types';
@@ -170,8 +170,7 @@ function Field({ name, info, foreignKey, edited, engine, isNewRow, value, readOn
   const placeholder = expr ?? (value === null ? 'null' : '');
   // ENUM columns pick from their values (SET holds several, so it keeps the text field)
   const choices = /^\s*enum\s*\(/i.test(info.type) ? enumValues(info.type) : null;
-  // text and JSON open in a large editor too; binary values are only a 0x… preview, so they don't
-  const canExpand = !choices && isTextLike(info.type) && !isBinaryType(info.type);
+  const canExpand = canOpenInEditor(info.type);
   const [expanded, setExpanded] = useState(false);
 
   const choose = async (o: ValueOption) => {

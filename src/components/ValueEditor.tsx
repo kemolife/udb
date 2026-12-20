@@ -5,7 +5,7 @@ import CodeMirror, { type ReactCodeMirrorRef } from '@uiw/react-codemirror';
 import { X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { confirmDialog } from '../lib/api';
-import { editorMode, prettyJson } from '../lib/fieldValues';
+import { editorMode, jsonError, prettyJson } from '../lib/fieldValues';
 import { cx, MOD } from '../lib/ui';
 import { useIsDark } from '../lib/useIsDark';
 
@@ -19,17 +19,6 @@ interface Props {
   readOnlyReason?: string;
   onApply: (text: string) => void;
   onClose: () => void;
-}
-
-/** The JSON.parse error of `text`, or null when it parses (or is empty). */
-export function jsonError(text: string): string | null {
-  if (!text.trim()) return null;
-  try {
-    JSON.parse(text);
-    return null;
-  } catch (e) {
-    return (e as Error).message;
-  }
 }
 
 /** A large editor for one value: text or JSON (highlighted, checked, formatted). Apply puts the text into the row as an unsaved change. */
@@ -59,22 +48,38 @@ export default function ValueEditor({ name, type, value, readOnly, readOnlyReaso
     onClose();
   }, [onClose]);
 
+  const dialog = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      const mod = e.metaKey || e.ctrlKey;
-      if (mod && (e.key === 's' || e.key === 'Enter')) {
+    // ⌘↵ / ⌘S apply: capture phase, before CodeMirror inserts a blank line (or the tab saves to the database)
+    const onApplyKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && (e.key === 's' || e.key === 'Enter')) {
         e.preventDefault();
         e.stopPropagation();
         apply();
-      } else if (e.key === 'Escape' && !e.defaultPrevented) {
-        // CodeMirror's search panel closes on Escape first
+      }
+    };
+    // Escape after CodeMirror, which closes its search panel first; nothing typed here reaches the
+    // app's own shortcuts (the data tab's ⌘R refresh, ⌘F filter, ⌘S save)
+    const onDialogKey = (e: KeyboardEvent) => {
+      e.stopPropagation();
+      if (e.key === 'Escape' && !e.defaultPrevented) {
         e.preventDefault();
-        e.stopPropagation();
         void cancel();
       }
     };
-    window.addEventListener('keydown', onKey, true);
-    return () => window.removeEventListener('keydown', onKey, true);
+    // Escape with the focus outside the dialog (after a click on its header)
+    const onWindowKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !e.defaultPrevented && !(e.target instanceof Node && dialog.current?.contains(e.target))) void cancel();
+    };
+    const el = dialog.current;
+    window.addEventListener('keydown', onApplyKey, true);
+    el?.addEventListener('keydown', onDialogKey);
+    window.addEventListener('keydown', onWindowKey);
+    return () => {
+      window.removeEventListener('keydown', onApplyKey, true);
+      el?.removeEventListener('keydown', onDialogKey);
+      window.removeEventListener('keydown', onWindowKey);
+    };
   }, [apply, cancel]);
 
   useEffect(() => {
@@ -93,6 +98,7 @@ export default function ValueEditor({ name, type, value, readOnly, readOnlyReaso
     <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/25 p-6 backdrop-blur-[2px]" onMouseDown={() => void cancel()}>
       <div
         className="fade-in flex h-[min(720px,88vh)] w-[min(960px,94vw)] flex-col overflow-hidden rounded-2xl border border-line bg-surface shadow-[var(--shadow)]"
+        ref={dialog}
         onMouseDown={(e) => e.stopPropagation()}
         role="dialog"
         aria-label={`Edit ${name}`}

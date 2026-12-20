@@ -2,7 +2,8 @@ import { EditorView } from '@codemirror/view';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
-import ValueEditor, { jsonError } from './ValueEditor';
+import { jsonError } from '../lib/fieldValues';
+import ValueEditor from './ValueEditor';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 // jsdom has no layout; CodeMirror measures text ranges
@@ -19,7 +20,8 @@ function mount(props: { value: string; type?: string; readOnly?: boolean }) {
   const q = <T extends HTMLElement>(id: string) => host.querySelector<T>(`[data-testid="${id}"]`);
   const view = () => EditorView.findFromDOM(host.querySelector<HTMLElement>('.cm-editor')!)!;
   const type = (text: string) => act(() => view().dispatch({ changes: { from: 0, to: view().state.doc.length, insert: text } }));
-  const key = (init: KeyboardEventInit) => act(() => window.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, ...init })));
+  // pressed in the editor's text, as when typing
+  const key = (init: KeyboardEventInit) => act(() => view().contentDOM.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init })));
   return { root, q, view, type, key, onApply, onClose };
 }
 
@@ -66,4 +68,18 @@ it('jsonError: null for valid or empty text, the parser message otherwise', () =
   expect(jsonError('{"a":[1,2]}')).toBeNull();
   expect(jsonError('  ')).toBeNull();
   expect(jsonError('{a:1}')).toEqual(expect.any(String));
+});
+
+it('keys typed in the editor do not reach the app: ⌘R, ⌘F and ⌘S of the data tab stay out', () => {
+  const appKeys = vi.fn();
+  window.addEventListener('keydown', appKeys);
+  const { root, key, onApply } = mount({ value: 'x', type: 'text' });
+  key({ key: 'r', metaKey: true });
+  key({ key: 'f', metaKey: true });
+  expect(appKeys).not.toHaveBeenCalled();
+  key({ key: 's', metaKey: true });
+  expect(appKeys).not.toHaveBeenCalled();
+  expect(onApply).not.toHaveBeenCalled(); // unchanged text: nothing to apply
+  window.removeEventListener('keydown', appKeys);
+  act(() => root.unmount());
 });
