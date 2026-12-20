@@ -115,6 +115,18 @@ it('keeps growing after its tab is hidden, and keeps a height dragged by hand', 
   render('abc');
   expect(el.style.height).toBe('300px');
 
+  // typing while a selection is held: `fit` sets 350px during the press, which isn't a drag
+  height = 300;
+  act(() => el.dispatchEvent(new Event('pointerdown', { bubbles: true })));
+  content = 350;
+  render('abc ');
+  expect(el.style.height).toBe('350px');
+  height = 350;
+  act(() => window.dispatchEvent(new Event('pointerup')));
+  content = 300;
+  render('abc');
+  expect(el.style.height).toBe('300px');
+
   // dragging the corner to 150px: from then on it keeps that height
   height = 300;
   press(150);

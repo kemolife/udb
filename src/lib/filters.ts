@@ -1,3 +1,4 @@
+import { isBinaryType } from './fieldValues';
 import { isPreview, isSqlExpr, type BinaryPreview, type Cell, type Engine } from './types';
 
 /** Column filters of a table tab ("chips"), turned into the WHERE clause the backend runs. */
@@ -43,7 +44,11 @@ export interface FilterRule {
   value: string;
   /** second value of BETWEEN */
   value2?: string;
-  /** `value` is binary data as `0x` and hex: = and <> compare it as bytes (`X'…'`), never as that text */
+  /**
+   * `value` is binary data as `0x` and hex (a foreign key jump): = and <> compare it as bytes (`X'…'`), never as that
+   * text, and no other operator applies. Stored, not taken from the column type: SQLite keeps bytes in a column of any
+   * type. It describes the value of this column, so changing the column clears it.
+   */
   binary?: boolean;
 }
 
@@ -120,6 +125,12 @@ export function ruleCondition(rule: FilterRule, engine: Engine, columnTypes: Rec
       const bytes = hexLiteral(rule.value.trim());
       return bytes && `${col} ${rule.op} ${bytes}`;
     }
+  }
+  // typed by hand on a binary column: `0x…` means its bytes, as the grid shows them. Any other value or operator stays
+  // text, which MySQL compares with the bytes as they are (`LIKE '%abc%'` on VARBINARY works).
+  if ((rule.op === '=' || rule.op === '<>') && type && isBinaryType(type)) {
+    const bytes = hexLiteral(rule.value.trim());
+    if (bytes) return `${col} ${rule.op} ${bytes}`;
   }
   switch (rule.op) {
     case 'IS NULL':

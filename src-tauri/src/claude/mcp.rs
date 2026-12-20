@@ -6,7 +6,7 @@ use super::{ChatConfig, McpEndpoint};
 use crate::commands::AppState;
 use crate::error::{AppError, AppResult};
 use crate::manager::Session;
-use crate::model::{ClaudeAccess, ConnectionConfig, Engine, Environment};
+use crate::model::{BLOB_PREVIEW_BYTES, ClaudeAccess, ConnectionConfig, Engine, Environment};
 use crate::readonly;
 use axum::body::Bytes;
 use axum::extract::{Path, State};
@@ -116,7 +116,7 @@ fn tool_list(state: &AppState, chat_id: &str) -> AppResult<Value> {
         json!({ "name": "describe_table", "description": "Columns (type, nullable, default, primary key), indexes and foreign keys of one table.", "inputSchema": { "type": "object", "properties": { "connection": conn(), "database": db(), "table": { "type": "string" } }, "required": ["connection", "table"] } }),
     ];
     if any_data {
-        tools.push(json!({ "name": "run_select", "description": "Run ONE read-only statement (SELECT, SHOW, EXPLAIN, WITH … SELECT). Returns at most 200 rows; long values are cut to 2 KB. On Production connections the user must approve each query.", "inputSchema": { "type": "object", "properties": { "connection": conn(), "database": db(), "sql": { "type": "string" } }, "required": ["connection", "sql"] } }));
+        tools.push(json!({ "name": "run_select", "description": format!("Run ONE read-only statement (SELECT, SHOW, EXPLAIN, WITH … SELECT). Returns at most 200 rows; long values are cut to 2 KB. Binary values come as {{\"$preview\": \"0x…\", \"complete\": bool}}: the bytes in hex, or only the first {BLOB_PREVIEW_BYTES} of them when complete is false; this is not the stored text. To match a complete one in SQL, write its hex as X'…'. On Production connections the user must approve each query."), "inputSchema": { "type": "object", "properties": { "connection": conn(), "database": db(), "sql": { "type": "string" } }, "required": ["connection", "sql"] } }));
     }
     Ok(json!({ "tools": tools }))
 }
@@ -370,6 +370,9 @@ mod tests {
         let tools: Value = rpc(&f, &chat, &f.endpoint.token, json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" })).await.json().await.unwrap();
         let names: Vec<&str> = tools["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
         assert_eq!(names, ["list_connections", "list_tables", "describe_table", "run_select"]);
+        // the query tool explains the binary preview shape its rows carry
+        let run = &tools["result"]["tools"][3]["description"];
+        assert!(run.as_str().unwrap().contains(r#"{"$preview": "0x…", "complete": bool}"#) && run.as_str().unwrap().contains("first 256 of them"), "{run}");
 
         let f = fixture("dev", Some("schema")).await;
         let chat = chat_for(&f);

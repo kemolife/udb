@@ -353,11 +353,6 @@ pub(crate) fn preview_value(b: &[u8]) -> Value {
     serde_json::to_value(BinaryPreview::of(b)).unwrap_or(Value::Null)
 }
 
-/// The bytes of a binary value loaded as a complete preview; None for one cut short, and for any other value
-pub fn preview_bytes(v: &Value) -> Option<Vec<u8>> {
-    BinaryPreview::from_value(v)?.bytes()
-}
-
 /// Tests compare params with plain JSON values
 #[cfg(test)]
 impl PartialEq<Value> for Param {

@@ -68,7 +68,7 @@ export function prettyJson(text: string): string | null {
   return parsed === undefined ? null : JSON.stringify(parsed, null, 2);
 }
 
-/** Whether `text` is a JSON object or array: a parse without the indent, for checks that run on every render. */
+/** Whether `text` is a JSON object or array: a parse without the indent. */
 export function isJsonContainer(text: string): boolean {
   return parseJsonContainer(text) !== undefined;
 }
@@ -108,8 +108,11 @@ export function valueOptions(field: FieldInfo, engine: Engine, isNewRow: boolean
   if (isTextLike(field.type)) out.push({ kind: 'empty' });
   const now = nowKeyword(field.type);
   if (now) out.push({ kind: 'now', keyword: now });
-  // indented only when picked; the entry shows for any JSON object or array (already indented: picking it changes nothing)
-  if (typeof value === 'string' && isJsonContainer(value)) out.push({ kind: 'pretty' });
+  // only when indenting changes the text (the row panel builds these once per value, not on each render)
+  if (typeof value === 'string') {
+    const pretty = prettyJson(value);
+    if (pretty !== null && pretty !== value) out.push({ kind: 'pretty' });
+  }
   if (isTextLike(field.type)) out.push({ kind: 'file' });
   return out;
 }

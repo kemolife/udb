@@ -48,14 +48,21 @@ describe('filter rules', () => {
     expect(ruleCondition(ruleForCell('id', { $preview: '0xCAFE', complete: true })!, 'mysql', types)).toBe("`id` = X'CAFE'");
     expect(ruleForCell('id', { $preview: '0xCAFE…', complete: false })).toBeNull();
     // a column rule, so its chip shows the column and it can be negated like the others
-    const rule = ruleForCell('id', { $preview: '0xCAFE', complete: true })!;
-    expect(rule).toMatchObject({ column: 'id', op: '=', value: '0xCAFE', binary: true });
-    expect(ruleCondition({ ...rule, op: '<>' }, 'sqlite', types)).toBe(`"id" <> X'CAFE'`);
-    expect(ruleCondition({ ...rule, value: "0xCA'--" }, 'mysql', types)).toBeNull();
+    const jump = ruleForCell('id', { $preview: '0xCAFE', complete: true })!;
+    expect(jump).toMatchObject({ column: 'id', op: '=', value: '0xCAFE', binary: true });
+    expect(ruleCondition({ ...jump, op: '<>' }, 'sqlite', types)).toBe(`"id" <> X'CAFE'`);
+    expect(ruleCondition({ ...jump, value: "0xCA'--" }, 'mysql', types)).toBeNull();
     // text operators would compare the `0x…` text and quietly match nothing: they filter nothing instead
-    for (const op of ['LIKE', 'IN', 'contains', '<', 'BETWEEN', 'is empty'] as const) expect(ruleCondition({ ...rule, op, value2: '0xFF' }, 'mysql', types)).toBeNull();
-    expect(ruleCondition({ ...rule, op: 'IS NULL' }, 'mysql', types)).toBe('`id` IS NULL');
+    for (const op of ['LIKE', 'IN', 'contains', '<', 'BETWEEN', 'is empty'] as const) expect(ruleCondition({ ...jump, op, value2: '0xFF' }, 'mysql', types)).toBeNull();
+    expect(ruleCondition({ ...jump, op: 'IS NULL' }, 'mysql', types)).toBe('`id` IS NULL');
     expect(hexLiteral('0xCAFE')).toBe("X'CAFE'");
+    // typed by hand on a binary column: `0x…` is its bytes; other values and operators stay text
+    const binTypes = { raw: 'varbinary(16)', data: 'BLOB' };
+    expect(ruleCondition(rule('raw', '=', ' 0xCAFE '), 'mysql', binTypes)).toBe("`raw` = X'CAFE'");
+    expect(ruleCondition(rule('data', '<>', '0xcafe'), 'sqlite', binTypes)).toBe(`"data" <> X'cafe'`);
+    expect(ruleCondition(rule('raw', '=', 'abc'), 'mysql', binTypes)).toBe("`raw` = 'abc'");
+    expect(ruleCondition(rule('raw', 'contains', '0xCA'), 'mysql', binTypes)).toBe("`raw` LIKE '%0xCA%' ESCAPE '!'");
+    expect(ruleCondition(rule('name', '=', '0xCAFE'), 'mysql', types)).toBe("`name` = '0xCAFE'");
     expect(hexLiteral('CAFE')).toBeNull();
     expect(binaryLiteral({ $preview: '0xcafe', complete: true })).toBe("X'cafe'");
     expect(binaryLiteral({ $preview: '0x', complete: true })).toBe("X''");

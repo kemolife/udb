@@ -330,7 +330,7 @@ function RuleEditor({
           <ColumnPicker
             columns={columns}
             value={draft.column}
-            onChange={(column) => set({ column })}
+            onChange={(column) => set({ column, binary: undefined })}
             frequent={columnOrder.frequent}
             extraEnd={[{ value: RAW_SQL, label: 'Raw SQL…' }]}
             onPicked={() => opRef.current?.focus()}

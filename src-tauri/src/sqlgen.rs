@@ -358,7 +358,7 @@ pub fn is_read_only_statement(sql: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{preview_bytes, preview_value, BLOB_PREVIEW_BYTES};
+    use crate::model::{preview_value, BLOB_PREVIEW_BYTES};
 
     #[test]
     fn common_values_sample_the_table() {
@@ -434,11 +434,10 @@ mod tests {
         assert_eq!(st[0].params, vec![Param::Bytes(vec![0x00, 0xFF]), Param::Bytes(vec![0xCA, 0xFE])], "complete previews bind as their bytes");
         assert_eq!(preview_sql(&st[0]), "UPDATE \"t\" SET \"raw\" = X'00FF' WHERE \"id\" = X'CAFE'");
         // a wrong `complete` flag can't make a cut-short or oversized preview count as the bytes
-        assert_eq!(preview_bytes(&json!({"$preview": "0xCAFE…", "complete": true})), None);
-        let long = format!("0x{}", "AB".repeat(BLOB_PREVIEW_BYTES + 1));
-        assert_eq!(preview_bytes(&json!({"$preview": long, "complete": true})), None);
-        let full = format!("0x{}", "AB".repeat(BLOB_PREVIEW_BYTES));
-        assert_eq!(preview_bytes(&json!({"$preview": full, "complete": true})).map(|b| b.len()), Some(BLOB_PREVIEW_BYTES));
+        let bytes = |preview: String| BinaryPreview { preview, complete: true }.bytes();
+        assert_eq!(bytes("0xCAFE…".into()), None);
+        assert_eq!(bytes(format!("0x{}", "AB".repeat(BLOB_PREVIEW_BYTES + 1))), None);
+        assert_eq!(bytes(format!("0x{}", "AB".repeat(BLOB_PREVIEW_BYTES))).map(|b| b.len()), Some(BLOB_PREVIEW_BYTES));
         // only the whole shape is a preview, the same check as the frontend's `isPreview`
         assert_eq!(BinaryPreview::from_value(&preview_value(&[0xCA, 0xFE])), Some(BinaryPreview { preview: "0xCAFE".into(), complete: true }));
         for loose in [json!({"$preview": "0xCAFE"}), json!({"$preview": "CAFE", "complete": true}), json!({"$preview": 1, "complete": true}), json!({"$preview": "0xCAFE", "complete": "yes"})] {

@@ -115,9 +115,10 @@ export default function GrowingTextarea({ value, minLines = 2, maxLines = 12, sc
   }, []);
 
   /**
-   * A drag on the corner: the height changed between a pointer going down on the field and coming up. Comparing the
-   * press with itself, not with the height `fit` set, means a height that drifted some other way (a parent limiting
-   * it, a rounded cap) never turns a click in the text into a drag.
+   * A drag on the corner: after a pointer went down on the field and came up, its height is neither the one it had
+   * then nor the one `fit` set last. Comparing with the press means a height that drifted some other way (a parent
+   * limiting it, a rounded cap) never turns a click into a drag; comparing with `fit` means a refit during the press
+   * (typing while holding a selection) doesn't either.
    */
   const onPointerDown = (e: PointerEvent<HTMLTextAreaElement>) => {
     rest.onPointerDown?.(e);
@@ -125,8 +126,9 @@ export default function GrowingTextarea({ value, minLines = 2, maxLines = 12, sc
     const up = () => {
       window.removeEventListener('pointerup', up, true);
       window.removeEventListener('pointercancel', up, true);
-      const el = ref.current;
-      if (el && Math.abs(el.offsetHeight - before) > 1) handSized.current = true;
+      const h = ref.current?.offsetHeight;
+      if (h === undefined) return;
+      if (Math.abs(h - before) > 1 && (auto.current === null || Math.abs(h - auto.current) > 1)) handSized.current = true;
     };
     window.addEventListener('pointerup', up, true);
     window.addEventListener('pointercancel', up, true);

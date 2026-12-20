@@ -35,8 +35,8 @@ describe('field value menu', () => {
     expect(kinds(valueOptions(field('int', { nullable: false, primaryKey: true, autoIncrement: true }), 'mysql', false, 1))).toEqual(['default']);
     expect(kinds(valueOptions(field('int', { nullable: false }), 'mysql', false, 1))).toEqual([]);
     expect(kinds(valueOptions(field('json'), 'mysql', false, '{"a":1}'))).toContain('pretty');
-    // indented only when picked, so the menu doesn't stringify on each render: it shows for indented JSON too
-    expect(kinds(valueOptions(field('json'), 'mysql', false, '{\n  "a": 1\n}'))).toContain('pretty');
+    // already indented: picking it would change nothing, so it doesn't show
+    expect(kinds(valueOptions(field('json'), 'mysql', false, '{\n  "a": 1\n}'))).not.toContain('pretty');
     expect(kinds(valueOptions(field('json'), 'mysql', false, '{"a": }'))).not.toContain('pretty');
   });
 
