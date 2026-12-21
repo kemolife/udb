@@ -7,7 +7,7 @@ use crate::model::*;
 use crate::sqlgen::Dialect;
 use postgres_native_tls::MakeTlsConnector;
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
@@ -76,8 +76,9 @@ pub struct PostgresSession {
     /// liveness checks done (tests)
     pings: AtomicU64,
     next_query: AtomicU64,
-    /// Running queries: id, the tab that started them, how to cancel them
-    pub(super) running: Mutex<Vec<(u64, Option<String>, CancelToken)>>,
+    /// Running queries: id, the tab that started them, how to cancel them, and the `cancelled` flag of the
+    /// client they run on (set before a cancel request is sent, so that client is never reused)
+    pub(super) running: Mutex<Vec<(u64, Option<String>, CancelToken, Arc<AtomicBool>)>>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -237,7 +238,19 @@ impl PostgresSession {
             Some(c) => c,
             None => self.connect_client(database).await?,
         };
-        Ok(Pooled { client: Some(client), session: self, database: database.to_string(), clean: false, _permit: permit })
+        Ok(Pooled {
+            client: Some(client),
+            session: self,
+            database: database.to_string(),
+            clean: false,
+            cancelled: Arc::new(AtomicBool::new(false)),
+            _permit: permit,
+        })
+    }
+
+    #[cfg(test)]
+    pub(super) fn idle_clients(&self, database: &str) -> usize {
+        lock(&self.pools).get(database).map_or(0, |p| p.idle.len())
     }
 
     #[cfg(test)]
@@ -294,12 +307,17 @@ pub(super) enum Access {
 }
 
 /// A client checked out of a pool. It goes back to the pool only when marked clean (the transaction ended
-/// normally); otherwise it is closed, and the server rolls back whatever was left open.
+/// normally) and no cancel request was sent for it; otherwise it is closed, and the server rolls back
+/// whatever was left open.
 pub(super) struct Pooled<'a> {
     client: Option<Client>,
     session: &'a PostgresSession,
     database: String,
     clean: bool,
+    /// Set before a cancel request is sent for this client. A cancel request arrives on its own connection
+    /// and stops whatever the server runs for this client at that moment: reused, the client could run
+    /// another tab's query (or grid edits) by then, so it is closed instead.
+    pub(super) cancelled: Arc<AtomicBool>,
     _permit: OwnedSemaphorePermit,
 }
 
@@ -320,7 +338,7 @@ impl std::ops::Deref for Pooled<'_> {
 impl Drop for Pooled<'_> {
     fn drop(&mut self) {
         let Some(c) = self.client.take() else { return };
-        if !self.clean || c.is_closed() {
+        if !self.clean || c.is_closed() || self.cancelled.load(Ordering::SeqCst) {
             return;
         }
         if let Some(p) = lock(&self.session.pools).get_mut(&self.database) {

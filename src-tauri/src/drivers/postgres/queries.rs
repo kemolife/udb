@@ -1,7 +1,7 @@
 //! Reading and changing data on a Postgres session.
 
 use super::values::*;
-use super::{Access, PostgresSession, SERVER_FILE_ROLES, SUPERUSER_MESSAGE, UNLOCK_MESSAGE, server_role_message};
+use super::{Access, Pooled, PostgresSession, SERVER_FILE_ROLES, SUPERUSER_MESSAGE, UNLOCK_MESSAGE, server_role_message};
 use crate::error::{AppError, AppResult};
 use crate::model::*;
 use crate::sqlgen::{self, Dialect};
@@ -65,7 +65,7 @@ impl PostgresSession {
         let tx = self.begin(req.database.as_deref(), req.schema.as_deref(), Access::ReadOnly).await?;
         // tracked, so Cancel stops a slow count on a big table too
         let res = self
-            .tracked(tx.c.cancel_token(), tx.c.query_one(sql.as_str(), &[]))
+            .tracked(&tx.c, tx.c.query_one(sql.as_str(), &[]))
             .await
             .map(|row| row.get::<_, i64>(0).max(0) as u64)
             .map_err(|e| lock_error(e.into(), locked));
@@ -163,11 +163,13 @@ impl PostgresSession {
             return tx.finish(Err(AppError::msg(refusal))).await;
         }
         let token = tx.c.cancel_token();
+        let cancelled = tx.c.cancelled.clone();
         let res = match tokio::time::timeout(timeout + Duration::from_secs(2), self.run_tracked(&tx.c, sql, max_rows, true)).await {
             Ok(Err(e)) if is_statement_timeout(&e) => Err(timeout_error(timeout)),
             Ok(r) => r,
             Err(_) => {
                 // the client is in the middle of a query: stop it and close the client (tx is dropped)
+                cancelled.store(true, std::sync::atomic::Ordering::SeqCst);
                 let _ = token.cancel_query(self.tls.clone()).await;
                 return Err(timeout_error(timeout));
             }
@@ -195,7 +197,7 @@ impl PostgresSession {
                 let stmt = tx.c.prepare_typed(&st.sql, &vec![Type::TEXT; st.params.len()]).await?;
                 let params: Vec<Option<String>> = st.params.iter().map(json_to_text).collect();
                 let refs: Vec<&(dyn ToSql + Sync)> = params.iter().map(|p| p as &(dyn ToSql + Sync)).collect();
-                total += self.tracked(tx.c.cancel_token(), tx.c.execute(&stmt, &refs)).await?;
+                total += self.tracked(&tx.c, tx.c.execute(&stmt, &refs)).await?;
             }
             Ok(total)
         }
@@ -204,12 +206,17 @@ impl PostgresSession {
         tx.finish(res).await
     }
 
-    /// Stops running queries: those of one tab with `owner`, else all of them.
+    /// Stops running queries: those of one tab with `owner`, else all of them. Each client gets its
+    /// `cancelled` flag set before the request is sent (under the `running` lock, so before its entry can go
+    /// away): the request may arrive after the query ended, and the client must not be reused by then.
     pub async fn cancel(&self, owner: Option<&str>) -> AppResult<()> {
         let tokens: Vec<CancelToken> = super::lock(&self.running)
             .iter()
-            .filter(|(_, o, _)| owner.is_none() || o.as_deref() == owner)
-            .map(|(_, _, t)| t.clone())
+            .filter(|(_, o, _, _)| owner.is_none() || o.as_deref() == owner)
+            .map(|(_, _, t, cancelled)| {
+                cancelled.store(true, std::sync::atomic::Ordering::SeqCst);
+                t.clone()
+            })
             .collect();
         for t in tokens {
             let _ = t.cancel_query(self.tls.clone()).await;
@@ -217,24 +224,24 @@ impl PostgresSession {
         Ok(())
     }
 
-    async fn run_tracked(&self, c: &Client, sql: &str, max_rows: usize, stop_early: bool) -> AppResult<QueryResult> {
-        self.tracked(c.cancel_token(), self.run_query(c, sql, max_rows, stop_early)).await
+    async fn run_tracked(&self, c: &Pooled<'_>, sql: &str, max_rows: usize, stop_early: bool) -> AppResult<QueryResult> {
+        self.tracked(c, self.run_query(c, sql, max_rows, stop_early)).await
     }
 
-    /// Runs `work` with its cancel token in `running` (owned by the current tab, see `owner`), so cancel()
-    /// can stop it. The entry goes away even when `work` is dropped half way.
-    async fn tracked<T>(&self, token: CancelToken, work: impl std::future::Future<Output = T>) -> T {
+    /// Runs `work` on client `c` with its cancel token in `running` (owned by the current tab, see `owner`),
+    /// so cancel() can stop it. The entry goes away even when `work` is dropped half way.
+    async fn tracked<T>(&self, c: &Pooled<'_>, work: impl std::future::Future<Output = T>) -> T {
         struct Entry<'a>(&'a PostgresSession, u64);
         impl Drop for Entry<'_> {
             fn drop(&mut self) {
                 let mut r = super::lock(&self.0.running);
-                if let Some(i) = r.iter().position(|(x, _, _)| *x == self.1) {
+                if let Some(i) = r.iter().position(|(x, _, _, _)| *x == self.1) {
                     r.remove(i);
                 }
             }
         }
         let id = self.next_query.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        super::lock(&self.running).push((id, crate::owner::current(), token));
+        super::lock(&self.running).push((id, crate::owner::current(), c.cancel_token(), c.cancelled.clone()));
         let _entry = Entry(self, id);
         work.await
     }
@@ -810,6 +817,26 @@ mod tests {
         assert_eq!(slow.unwrap()[0].rows[0][1], json!(1), "tab-b ran to the end");
         assert_eq!(page.unwrap().rows.len(), 20);
         assert!(s.running.lock().unwrap().is_empty(), "nothing left in the running list");
+    }
+
+    #[tokio::test]
+    async fn a_client_that_got_a_cancel_is_not_reused() {
+        let Some(s) = session(false).await else { return };
+        let s = std::sync::Arc::new(s);
+        let pid = "SELECT pg_backend_pid()";
+        let before = s.execute(None, None, pid, 1, false).await.unwrap()[0].rows[0][0].clone();
+        assert_eq!(s.idle_clients("shop"), 1);
+        // the only idle client runs the slow query
+        let s2 = s.clone();
+        let slow = tokio::spawn(async move { s2.execute(None, None, "SELECT pg_sleep(30)", 1, false).await });
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        s.cancel(None).await.unwrap();
+        assert!(slow.await.unwrap().is_err());
+        // a cancel request still on its way could stop whatever that client runs next (another tab's edits)
+        assert_eq!(s.idle_clients("shop"), 0, "the cancelled client went back to the pool");
+        let after = s.execute(None, None, pid, 1, false).await.unwrap()[0].rows[0][0].clone();
+        assert_ne!(before, after, "the next query must get a new connection");
+        assert_eq!(s.idle_clients("shop"), 1, "clients that were not cancelled are reused");
     }
 
     #[tokio::test]
