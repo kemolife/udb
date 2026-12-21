@@ -5,6 +5,7 @@ use super::{Access, PostgresSession, SERVER_FILE_ROLES, SUPERUSER_MESSAGE, UNLOC
 use crate::error::{AppError, AppResult};
 use crate::model::*;
 use crate::sqlgen::{self, Dialect};
+use chrono::{DateTime, Utc};
 use futures_util::StreamExt;
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -403,16 +404,17 @@ fn first_words(sql: &str) -> Vec<String> {
     words
 }
 
-/// What tells the transaction of a locked call apart from any later one: its start time.
-async fn transaction_marker(c: &Client) -> AppResult<String> {
-    Ok(c.query_one("SELECT transaction_timestamp()::text", &[]).await?.get(0))
+/// What tells the transaction of a locked call apart from any later one: its start time. Read as a binary
+/// timestamptz, so a script that changes TimeZone or DateStyle doesn't change it (the text form would).
+async fn transaction_marker(c: &Client) -> AppResult<DateTime<Utc>> {
+    Ok(c.query_one("SELECT transaction_timestamp()", &[]).await?.get(0))
 }
 
 /// Err when the transaction is no longer the READ ONLY one with `marker` (a statement ended it).
-async fn still_read_only(c: &Client, marker: &str) -> AppResult<()> {
-    let row = c.query_one("SELECT current_setting('transaction_read_only'), transaction_timestamp()::text", &[]).await?;
-    let (read_only, started): (String, String) = (row.get(0), row.get(1));
-    if read_only != "on" || started != marker {
+async fn still_read_only(c: &Client, marker: &DateTime<Utc>) -> AppResult<()> {
+    let row = c.query_one("SELECT current_setting('transaction_read_only'), transaction_timestamp()", &[]).await?;
+    let (read_only, started): (String, DateTime<Utc>) = (row.get(0), row.get(1));
+    if read_only != "on" || started != *marker {
         return Err(AppError::msg(NO_LONGER_READ_ONLY));
     }
     Ok(())
@@ -707,6 +709,19 @@ mod tests {
         let err = still_read_only(&tx.c, &marker).await.unwrap_err().to_string();
         assert!(err.contains("read-only transaction"), "{err}");
         let _ = tx.finish(Ok(())).await;
+    }
+
+    #[tokio::test]
+    async fn a_locked_script_may_change_the_time_zone_and_date_style() {
+        let Some(s) = session(true).await else { return };
+        // the transaction check must not depend on how timestamps are shown
+        let r = s
+            .execute(None, None, "SET TIME ZONE 'UTC'; SET DateStyle = 'German'; SELECT now() IS NOT NULL", 10, false)
+            .await
+            .expect("settings that only change the output format are fine on a locked tab");
+        assert_eq!(r[2].rows[0][0], json!(true));
+        let r = s.execute(None, None, "SET LOCAL TimeZone = 'Asia/Tokyo'; SELECT 1", 10, false).await.unwrap();
+        assert_eq!(r[1].rows[0][0], json!(1));
     }
 
     #[tokio::test]
