@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { pickTextFileContent } from '../lib/api';
 import { enumChoices } from '../lib/columns';
-import { prettyJson, valueOptions, type FieldInfo, type ValueOption } from '../lib/fieldValues';
+import { prettyJson, specialCell, specialOf, specialValues, valueOptions, type FieldInfo, type ValueOption } from '../lib/fieldValues';
 import { useDismiss } from '../lib/useDismiss';
 import { useApp } from '../store/app';
 import { isSqlExpr, type Cell, type Engine, type ResultColumn, type TableStructure } from '../lib/types';
@@ -141,9 +141,10 @@ function Field({ name, info, foreignKey, edited, engine, isNewRow, value, readOn
   const commit = () => {
     if (draft !== text || ((value === null || expr) && draft !== '')) onCommit(draft);
   };
-  const options = readOnly ? [] : valueOptions(info, engine, isNewRow, value);
-  // ENUM / SET: pick from the type's values
+  // ENUM / SET: pick from the type's values; its menu also has NULL / DEFAULT, so the ⋯ menu has nothing left
+  // for it (an empty string or a file is not a value of the type)
   const choices = readOnly ? null : enumChoices(info.type);
+  const options = readOnly || choices ? [] : valueOptions(info, engine, isNewRow, value);
   const placeholder = expr ?? (value === null ? 'null' : '');
 
   const choose = async (o: ValueOption) => {
@@ -188,8 +189,11 @@ function Field({ name, info, foreignKey, edited, engine, isNewRow, value, readOn
           <EnumMenu
             options={choices.values}
             value={text}
-            onChange={(v) => v !== text && onCommit(v)}
+            onChange={(v) => (v !== text || specialOf(value)) && onCommit(v)}
             multiple={choices.multiple}
+            specials={specialValues(info, engine, isNewRow)}
+            special={specialOf(value)}
+            onSpecial={(sp) => specialOf(value) !== sp && onCommit(specialCell(sp))}
             separator=","
             placeholder={placeholder || 'Choose a value'}
             compact

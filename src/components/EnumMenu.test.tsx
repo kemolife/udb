@@ -163,3 +163,23 @@ it('opens below the field, or above it near the bottom of the window', () => {
   // keeps inside the window on the right
   expect(menuPosition({ left: 950, top: 100, bottom: 128, width: 100 }, 4, view).left).toBe(832);
 });
+
+it('NULL / DEFAULT: Enter on one sets it, also in a multiple choice, and closes the menu', () => {
+  const onSpecial = vi.fn();
+  const m = mount({ value: 'new, paid', multiple: true, specials: ['null', 'default'], special: null, onSpecial });
+  m.key(m.button, 'ArrowDown');
+  const list = m.list()!;
+  m.key(list, 'End');
+  expect(list.getAttribute('aria-activedescendant')).toBe(m.option(5).id);
+  m.key(list, 'Enter');
+  expect(onSpecial).toHaveBeenCalledWith('default');
+  expect(m.onChange).not.toHaveBeenCalled();
+  expect(m.list()).toBeNull();
+});
+
+it('when the value is NULL, NULL is checked and no value is', () => {
+  const m = mount({ value: '', specials: ['null'], special: 'null' });
+  act(() => m.button.click());
+  const rows = [...document.querySelectorAll('[role=option]')];
+  expect(rows.map((r) => r.getAttribute('aria-selected'))).toEqual(['false', 'false', 'false', 'false', 'true']);
+});

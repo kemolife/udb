@@ -551,6 +551,7 @@ export default function DataTab({ tab, active }: { tab: TableTab; active: boolea
             getRowState={getRowState}
             isCellEdited={gridIsCellEdited}
             editable={editable}
+            engine={engine}
             onEdit={(r, c, v) => editCell(r, shownIdx[c], v)}
             onSelectRows={setSelectedRows}
             sort={sort}
