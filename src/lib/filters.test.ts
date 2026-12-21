@@ -67,6 +67,18 @@ describe('filter rules', () => {
     expect(stringLiteral('postgres', 'a\\b')).toBe("'a\\b'");
   });
 
+  it('Postgres: text matching on an array column casts it to text (text[] ILIKE is an error)', () => {
+    const pg = { tags: 'text[]', codes: 'character varying(20)[]', grid: ' text[][] ', Note: 'text' };
+    expect(ruleCondition(rule('tags', 'contains', 'foo'), 'postgres', pg)).toBe(`"tags"::text ILIKE '%foo%' ESCAPE '!'`);
+    expect(ruleCondition(rule('tags', 'starts with', 'f'), 'postgres', pg)).toBe(`"tags"::text ILIKE 'f%' ESCAPE '!'`);
+    expect(ruleCondition(rule('tags', 'ends with', 'o'), 'postgres', pg)).toBe(`"tags"::text ILIKE '%o' ESCAPE '!'`);
+    expect(ruleCondition(rule('tags', 'LIKE', '%a%'), 'postgres', pg)).toBe(`"tags"::text LIKE '%a%'`);
+    expect(ruleCondition(rule('codes', 'contains', 'x'), 'postgres', pg)).toBe(`"codes"::text ILIKE '%x%' ESCAPE '!'`);
+    expect(ruleCondition(rule('codes', 'NOT LIKE', 'x%'), 'postgres', pg)).toBe(`"codes"::text NOT LIKE 'x%'`);
+    expect(ruleCondition(rule('grid', 'contains', 'x'), 'postgres', pg)).toBe(`"grid"::text ILIKE '%x%' ESCAPE '!'`);
+    expect(ruleCondition(rule('Note', 'contains', 'x'), 'postgres', pg)).toBe(`"Note" ILIKE '%x%' ESCAPE '!'`);
+  });
+
   it('Postgres: booleans from a cell filter are quoted (boolean = 1 is an error)', () => {
     const pg = { active: 'boolean' };
     expect(ruleCondition(ruleForValue('active', true), 'postgres', pg)).toBe(`"active" = '1'`);

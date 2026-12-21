@@ -70,6 +70,11 @@ const NUMBER = /^-?\d+(\.\d+)?$/;
 /** Postgres column types that LIKE takes without a cast */
 const PG_TEXT_TYPE = /^\s*(text|character varying|varchar|character|char|bpchar|citext|name)\b/i;
 
+/** A Postgres text column; an array of text (`text[]`, `character varying(20)[]`) is not one: LIKE needs `::text`. */
+function isPgTextType(type: string | undefined): boolean {
+  return !!type && PG_TEXT_TYPE.test(type) && !type.trim().endsWith(']');
+}
+
 /** Value literal: numbers stay unquoted in numeric columns, everything else is a quoted string. */
 function valueLiteral(engine: Engine, value: string, columnType: string | undefined): string {
   const v = value.trim();
@@ -93,7 +98,7 @@ export function ruleCondition(rule: FilterRule, engine: Engine, columnTypes: Rec
   // Postgres: text matching needs a text column (`::text` for numbers, dates, uuid…), and "contains" & co. ignore case
   // like MySQL's default collation does (ILIKE)
   const pg = engine === 'postgres';
-  const textCol = pg && !(type && PG_TEXT_TYPE.test(type)) ? `${col}::text` : col;
+  const textCol = pg && !isPgTextType(type) ? `${col}::text` : col;
   const like = pg ? 'ILIKE' : 'LIKE';
   const lit = (v: string) => valueLiteral(engine, v, type);
   const list = (v: string) =>
