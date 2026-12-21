@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { RAW_SQL, compileFilter, enumValues, newRule, ruleCondition, ruleForValue, stringLiteral, type FilterRule } from './filters';
+import { RAW_SQL, cellLiteral, compileFilter, enumValues, newRule, ruleCondition, ruleForValue, stringLiteral, type FilterRule } from './filters';
 
 const rule = (column: string, op: FilterRule['op'], value = '', extra: Partial<FilterRule> = {}): FilterRule => ({ ...newRule(column, op, value), ...extra });
 const types = { id: 'bigint unsigned', name: 'varchar(255)', price: 'decimal(10,2)' };
@@ -50,5 +50,49 @@ describe('filter rules', () => {
     expect(enumValues("enum('new','paid','it''s')")).toEqual(['new', 'paid', "it's"]);
     expect(enumValues("set('a','b')")).toEqual(['a', 'b']);
     expect(enumValues('varchar(20)')).toBeNull();
+  });
+
+  it('Postgres: quotes mixed case, contains is case-insensitive and casts non-text columns to text', () => {
+    const pg = { name: 'character varying(80)', id: 'integer', Note: 'text', active: 'boolean', created: 'timestamp with time zone' };
+    expect(ruleCondition(rule('name', 'contains', 'x'), 'postgres')).toBe(`"name"::text ILIKE '%x%' ESCAPE '!'`);
+    expect(ruleCondition(rule('name', 'contains', 'x'), 'postgres', pg)).toBe(`"name" ILIKE '%x%' ESCAPE '!'`);
+    expect(ruleCondition(rule('Note', 'not contains', 'x'), 'postgres', pg)).toBe(`"Note" NOT ILIKE '%x%' ESCAPE '!'`);
+    expect(ruleCondition(rule('id', 'starts with', '12'), 'postgres', pg)).toBe(`"id"::text ILIKE '12%' ESCAPE '!'`);
+    expect(ruleCondition(rule('created', 'ends with', '05'), 'postgres', pg)).toBe(`"created"::text ILIKE '%05' ESCAPE '!'`);
+    expect(ruleCondition(rule('id', 'LIKE', '1%'), 'postgres', pg)).toBe(`"id"::text LIKE '1%'`);
+    expect(ruleCondition(rule('id', 'is empty'), 'postgres', pg)).toBe(`("id" IS NULL OR "id"::text = '')`);
+    expect(ruleCondition(rule('Note', '=', "it's"), 'postgres', pg)).toBe(`"Note" = 'it''s'`);
+    expect(ruleCondition(rule('id', '>', '5'), 'postgres', pg)).toBe(`"id" > 5`);
+    // backslash is plain text in Postgres strings
+    expect(stringLiteral('postgres', 'a\\b')).toBe("'a\\b'");
+  });
+
+  it('Postgres: text matching on an array column casts it to text (text[] ILIKE is an error)', () => {
+    const pg = { tags: 'text[]', codes: 'character varying(20)[]', grid: ' text[][] ', Note: 'text' };
+    expect(ruleCondition(rule('tags', 'contains', 'foo'), 'postgres', pg)).toBe(`"tags"::text ILIKE '%foo%' ESCAPE '!'`);
+    expect(ruleCondition(rule('tags', 'starts with', 'f'), 'postgres', pg)).toBe(`"tags"::text ILIKE 'f%' ESCAPE '!'`);
+    expect(ruleCondition(rule('tags', 'ends with', 'o'), 'postgres', pg)).toBe(`"tags"::text ILIKE '%o' ESCAPE '!'`);
+    expect(ruleCondition(rule('tags', 'LIKE', '%a%'), 'postgres', pg)).toBe(`"tags"::text LIKE '%a%'`);
+    expect(ruleCondition(rule('codes', 'contains', 'x'), 'postgres', pg)).toBe(`"codes"::text ILIKE '%x%' ESCAPE '!'`);
+    expect(ruleCondition(rule('codes', 'NOT LIKE', 'x%'), 'postgres', pg)).toBe(`"codes"::text NOT LIKE 'x%'`);
+    expect(ruleCondition(rule('grid', 'contains', 'x'), 'postgres', pg)).toBe(`"grid"::text ILIKE '%x%' ESCAPE '!'`);
+    expect(ruleCondition(rule('Note', 'contains', 'x'), 'postgres', pg)).toBe(`"Note" ILIKE '%x%' ESCAPE '!'`);
+  });
+
+  it('Postgres: booleans from a cell filter are quoted (boolean = 1 is an error)', () => {
+    const pg = { active: 'boolean' };
+    expect(ruleCondition(ruleForValue('active', true), 'postgres', pg)).toBe(`"active" = '1'`);
+    expect(ruleCondition(ruleForValue('active', true), 'mysql', { active: 'tinyint(1)' })).toBe('`active` = 1');
+  });
+
+  it('Postgres writes booleans as TRUE / FALSE', () => {
+    expect(cellLiteral('postgres', true)).toBe('TRUE');
+    expect(cellLiteral('postgres', false)).toBe('FALSE');
+    expect(cellLiteral('mysql', true)).toBe('1');
+  });
+
+  it('MySQL and SQLite keep LIKE for contains', () => {
+    expect(ruleCondition(rule('id', 'contains', '1'), 'mysql', types)).toBe("`id` LIKE '%1%' ESCAPE '!'");
+    expect(ruleCondition(rule('id', 'is empty'), 'sqlite', types)).toBe(`("id" IS NULL OR "id" = '')`);
   });
 });
