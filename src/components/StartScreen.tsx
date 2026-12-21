@@ -8,7 +8,7 @@ import AppearanceSwitches from './Appearance';
 import { useDismiss } from '../lib/useDismiss';
 import { pointAnchor, useMenuPlacement, type Anchor } from '../lib/menuPlacement';
 import { confirmDialog } from '../lib/api';
-import { ENV_ORDER, groupByProject, projectBadge, projectColor, relativeTime, withEmptyProjects, type ProjectInfo } from '../lib/projects';
+import { ENV_ORDER, groupByProject, moveNextTo, orderConnections, orderProjects, projectBadge, projectColor, relativeTime, sameProject, withEmptyProjects, type ProjectInfo } from '../lib/projects';
 import type { ConnectionConfig } from '../lib/types';
 import { ENV_LABEL, MOD, cx, envColor } from '../lib/ui';
 import { useApp, useProjects } from '../store/app';
@@ -83,13 +83,31 @@ export default function StartScreen({ embedded = false }: { embedded?: boolean }
     return connections.filter((c) => !q || `${c.name} ${projects.get(c.id)?.name ?? ''} ${connectionSubtitle(c)}`.toLowerCase().includes(q));
   }, [connections, query, projects]);
   const savedProjects = useApp((s) => s.savedProjects);
-  // grouped by project: the one set on the connection, or a guess from names and databases; saved projects show even when empty
+  const projectOrder = useApp((s) => s.projectOrder);
+  const connectionOrder = useApp((s) => s.connectionOrder);
+  // grouped by project: the one set on the connection, or a guess from names and databases; saved projects show even when empty.
+  // In the order the user dragged them into, the others A–Z after them.
   const groups = useMemo(() => {
     const q = query.trim().toLowerCase();
     const byProject = groupByProject(filtered.map((c) => ({ c, group: projects.get(c.id)?.name ?? null })));
     // while searching, an empty project shows only when its name matches
-    return withEmptyProjects(byProject, savedProjects.filter((n) => !q || n.toLowerCase().includes(q)));
-  }, [filtered, projects, savedProjects, query]);
+    return orderProjects(withEmptyProjects(byProject, savedProjects.filter((n) => !q || n.toLowerCase().includes(q))), projectOrder);
+  }, [filtered, projects, savedProjects, query, projectOrder]);
+  // every group, search or not: a drag reorders the whole list, also while the search shows only part of it
+  const allGroups = useMemo(
+    () => orderProjects(withEmptyProjects(groupByProject(connections.map((c) => ({ c, group: projects.get(c.id)?.name ?? null }))), savedProjects), projectOrder),
+    [connections, projects, savedProjects, projectOrder],
+  );
+  const moveProject = (name: string, target: string, before: boolean) =>
+    useApp.getState().setProjectOrder(moveNextTo(allGroups.flatMap((g) => (g.group ? [g.group] : [])), name, target, before));
+  /** puts a connection next to another one; into that one's project first when it is in another */
+  const moveConnection = async (id: string, target: string, before: boolean) => {
+    const to = projects.get(target)?.name ?? null;
+    const from = projects.get(id)?.name ?? null;
+    if (!(to === from || sameProject(to, from))) await useApp.getState().setProject([id], to);
+    const ids = allGroups.flatMap((g) => orderConnections(g.items.map(({ c }) => c), connectionOrder).map((c) => c.id));
+    useApp.getState().setConnectionOrder(moveNextTo(ids, id, target, before));
+  };
   const lastUsed = useApp((s) => s.lastUsed);
   // the most recently opened connection gets the dark Connect button
   const recentId = useMemo(
@@ -223,6 +241,9 @@ export default function StartScreen({ embedded = false }: { embedded?: boolean }
                   onEdit={(c) => setEditing({ ...c })}
                   onDelete={remove}
                   onDropConnection={(id) => useApp.getState().setProject([id], g.group)}
+                  onMoveProject={g.group ? (dragged, before) => moveProject(dragged, g.group!, before) : undefined}
+                  onMoveConnection={moveConnection}
+                  connectionOrder={connectionOrder}
                   onAddConnection={g.group ? () => newConnection(g.group!) : undefined}
                   showUngroupedHint={!g.group && groups.length > 1}
                 />
@@ -256,6 +277,9 @@ function ProjectCard({
   onEdit,
   onDelete,
   onDropConnection,
+  onMoveProject,
+  onMoveConnection,
+  connectionOrder,
   onAddConnection,
   showUngroupedHint,
 }: {
@@ -271,6 +295,11 @@ function ProjectCard({
   onEdit: (c: ConnectionConfig) => void;
   onDelete: (c: ConnectionConfig) => void;
   onDropConnection: (id: string) => void;
+  /** puts the dragged project before or after this one (undefined: connections without a project, which stay last) */
+  onMoveProject?: (dragged: string, before: boolean) => void;
+  /** puts the dragged connection before or after another one, moving it into that one's project */
+  onMoveConnection: (dragged: string, target: string, before: boolean) => void;
+  connectionOrder: string[];
   /** new connection in this project */
   onAddConnection?: () => void;
   showUngroupedHint: boolean;
@@ -286,7 +315,10 @@ function ProjectCard({
   /** opens a menu under a ⋯ button, right edges lined up */
   const openMenuAt = (id: string, button: Element) => setMenu({ id, anchor: button.getBoundingClientRect(), align: 'right' });
   const [over, setOver] = useState(false);
-  const sorted = [...items].sort((a, b) => (ENV_ORDER[a.environment] ?? 9) - (ENV_ORDER[b.environment] ?? 9) || a.name.localeCompare(b.name));
+  // where a dragged project or connection would land: a line above or below this card, or a connection in it
+  const [projectMark, setProjectMark] = useState<'before' | 'after' | null>(null);
+  const [rowMark, setRowMark] = useState<{ id: string; before: boolean } | null>(null);
+  const sorted = orderConnections(items, connectionOrder);
   const counts = new Map<string, number>();
   for (const c of items) counts.set(c.environment, (counts.get(c.environment) ?? 0) + 1);
   const color = name ? projectColor(name) : null;
@@ -308,20 +340,57 @@ function ProjectCard({
   return (
     <section
       className={cx('overflow-hidden rounded-xl border bg-surface transition-shadow', over ? 'border-accent shadow-[0_0_0_3px_var(--accent-soft)]' : 'border-line')}
+      style={projectMark ? { boxShadow: `0 ${projectMark === 'before' ? -3 : 3}px 0 0 var(--accent)` } : undefined}
       data-testid="project-group"
+      data-drop={projectMark ?? undefined}
       onDragOver={(e) => {
+        if (dragging?.kind === 'project') {
+          if (!onMoveProject || dragging.id === name) return;
+          e.preventDefault();
+          const r = e.currentTarget.getBoundingClientRect();
+          setProjectMark(e.clientY < r.top + r.height / 2 ? 'before' : 'after');
+          return;
+        }
         if (!e.dataTransfer.types.includes('application/x-rowline-connection')) return;
         e.preventDefault();
-        setOver(true);
+        // a connection of this project only changes its place here (the line between rows shows where)
+        setOver(!items.some((c) => c.id === dragging?.id));
+        if (rowMark && !(e.target as Element).closest?.('[data-testid="connection-card"]')) setRowMark(null);
       }}
-      onDragLeave={(e) => !e.currentTarget.contains(e.relatedTarget as Node) && setOver(false)}
+      onDragLeave={(e) => {
+        if (e.currentTarget.contains(e.relatedTarget as Node)) return;
+        setOver(false);
+        setProjectMark(null);
+        setRowMark(null);
+      }}
       onDrop={(e) => {
         setOver(false);
+        const mark = projectMark;
+        setProjectMark(null);
+        setRowMark(null);
+        if (dragging?.kind === 'project') {
+          e.preventDefault();
+          if (mark && onMoveProject) onMoveProject(dragging.id, mark === 'before');
+          return;
+        }
         const id = e.dataTransfer.getData('application/x-rowline-connection');
         if (id && !items.some((c) => c.id === id)) onDropConnection(id);
       }}
     >
-      <div className={cx('flex cursor-default items-center gap-3 bg-surface-2/50 px-4 py-2.5 hover:bg-surface-2', open && 'border-b border-line')} onClick={onToggle} data-testid="project-header">
+      <div
+        className={cx('flex cursor-default items-center gap-3 bg-surface-2/50 px-4 py-2.5 hover:bg-surface-2', open && 'border-b border-line')}
+        onClick={onToggle}
+        data-testid="project-header"
+        draggable={!!onMoveProject && renaming === null}
+        onDragStart={(e) => {
+          if (!name) return;
+          e.dataTransfer.setData('application/x-rowline-project', name);
+          e.dataTransfer.effectAllowed = 'move';
+          dragging = { kind: 'project', id: name };
+        }}
+        onDragEnd={() => (dragging = null)}
+        title={onMoveProject ? 'Drag to change the order of the projects' : undefined}
+      >
         <ChevronRight size={13} className={cx('shrink-0 text-ink-3 transition-transform', open && 'rotate-90')} />
         {name && color ? (
           <span
@@ -455,16 +524,39 @@ function ProjectCard({
                 tabIndex={0}
                 draggable
                 onDragStart={(e) => {
+                  e.stopPropagation();
                   e.dataTransfer.setData('application/x-rowline-connection', c.id);
                   e.dataTransfer.effectAllowed = 'move';
+                  dragging = { kind: 'connection', id: c.id };
                 }}
+                onDragEnd={() => (dragging = null)}
+                onDragOver={(e) => {
+                  if (dragging?.kind !== 'connection' || dragging.id === c.id) return;
+                  e.preventDefault();
+                  const r = e.currentTarget.getBoundingClientRect();
+                  const before = e.clientY < r.top + r.height / 2;
+                  if (rowMark?.id !== c.id || rowMark.before !== before) setRowMark({ id: c.id, before });
+                }}
+                onDrop={(e) => {
+                  if (dragging?.kind !== 'connection' || !rowMark) return;
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setOver(false);
+                  setRowMark(null);
+                  onMoveConnection(dragging.id, c.id, rowMark.before);
+                }}
+                data-drop={rowMark?.id === c.id ? (rowMark.before ? 'before' : 'after') : undefined}
                 data-testid="connection-card"
                 className={cx(
                   'group relative grid cursor-default grid-cols-[32px_minmax(0,1fr)_auto_auto] items-center gap-3.5 py-3 pl-11 pr-4 hover:bg-surface-2/50',
                   i > 0 && 'border-t border-line',
                   connecting === c.id && 'opacity-70',
                 )}
-                style={color ? { boxShadow: `inset 3px 0 0 ${auto ? `${color}80` : color}` } : undefined}
+                style={(() => {
+                  // the project's stripe on the left, and the line where a dragged connection would land
+                  const shadows = [color && `inset 3px 0 0 ${auto ? `${color}80` : color}`, rowMark?.id === c.id && `inset 0 ${rowMark.before ? 2 : -2}px 0 0 var(--accent)`].filter(Boolean);
+                  return shadows.length ? { boxShadow: shadows.join(', ') } : undefined;
+                })()}
                 onDoubleClick={() => onConnect(c.id)}
                 onContextMenu={(e) => {
                   e.preventDefault();
@@ -546,6 +638,9 @@ function ProjectCard({
     </section>
   );
 }
+
+/** What is being dragged on the start screen: drag events only tell its type until the drop, and a card needs to know whether it is its own */
+let dragging: { kind: 'project' | 'connection'; id: string } | null = null;
 
 const MENU_ITEM = 'flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-surface-3';
 
