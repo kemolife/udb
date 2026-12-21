@@ -163,14 +163,3 @@ export function ruleForValue(column: string, value: Cell, negate = false): Filte
   const text = typeof value === 'boolean' ? (value ? '1' : '0') : isSqlExpr(value) ? value.$expr : String(value);
   return newRule(column, negate ? '<>' : '=', text);
 }
-
-/** Values of an ENUM / SET column type: `enum('new','it''s')` → ['new', "it's"]; null for other types */
-export function enumValues(dataType: string): string[] | null {
-  const m = /^\s*(?:enum|set)\s*\((.*)\)\s*$/is.exec(dataType);
-  if (!m) return null;
-  const out: string[] = [];
-  const re = /'((?:[^'\\]|''|\\.)*)'/g;
-  let hit: RegExpExecArray | null;
-  while ((hit = re.exec(m[1]))) out.push(hit[1].replace(/''/g, "'").replace(/\\(.)/g, '$1'));
-  return out;
-}

@@ -1,5 +1,6 @@
 import { ChevronDown, Search } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { LIST_SURFACE, useListNav } from '../lib/useListNav';
 import { searchColumns } from '../lib/columnSearch';
 import type { FilterColumn } from '../lib/filterComplete';
 import { cx } from '../lib/ui';
@@ -31,9 +32,7 @@ interface Props {
 export default function ColumnPicker({ columns, value, onChange, frequent = [], extraEnd = [], extraStart = [], onPicked, autoFocus, ariaLabel }: Props) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
-  const [cursor, setCursor] = useState(0);
   const input = useRef<HTMLInputElement>(null);
-  const list = useRef<HTMLDivElement>(null);
 
   const hits = useMemo(() => searchColumns(columns, query, frequent), [columns, query, frequent]);
   // non-column choices show while not searching, or when their label matches
@@ -51,14 +50,13 @@ export default function ColumnPicker({ columns, value, onChange, frequent = [], 
     ...pick(extraEnd),
   ];
   const label = [...extraStart, ...extraEnd].find((x) => x.value === value)?.label ?? value;
+  const nav = useListNav(items.length, open);
+  const { cursor, setCursor } = nav;
 
   useEffect(() => {
     if (autoFocus) input.current?.focus();
   }, [autoFocus]);
-  useEffect(() => setCursor(0), [query]);
-  useEffect(() => {
-    list.current?.querySelector(`[data-index="${cursor}"]`)?.scrollIntoView({ block: 'nearest' });
-  }, [cursor, open]);
+  useEffect(() => setCursor(0), [query, setCursor]);
 
   const openList = () => {
     setQuery('');
@@ -77,8 +75,7 @@ export default function ColumnPicker({ columns, value, onChange, frequent = [], 
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();
       if (!open) return openList();
-      const step = e.key === 'ArrowDown' ? 1 : -1;
-      setCursor((c) => Math.min(items.length - 1, Math.max(0, c + step)));
+      nav.step(e.key === 'ArrowDown' ? 1 : -1);
     } else if (e.key === 'Enter') {
       if (!open) return; // Enter on a closed field: the form applies the rule
       e.preventDefault();
@@ -121,6 +118,8 @@ export default function ColumnPicker({ columns, value, onChange, frequent = [], 
           onKeyDown={onKey}
           role="combobox"
           aria-expanded={open}
+          aria-controls={open ? nav.listId : undefined}
+          aria-activedescendant={nav.activeId}
           aria-label={ariaLabel}
           data-testid="column-picker"
           spellCheck={false}
@@ -129,8 +128,9 @@ export default function ColumnPicker({ columns, value, onChange, frequent = [], 
       </div>
       {open && (
         <div
-          ref={list}
-          className="absolute left-0 right-0 top-[calc(100%+4px)] z-10 max-h-[260px] overflow-y-auto rounded-lg border border-line-strong bg-surface-2 p-1 shadow-[var(--shadow)]"
+          ref={nav.listRef}
+          id={nav.listId}
+          className={cx('absolute left-0 right-0 top-[calc(100%+4px)] z-10 max-h-[260px]', LIST_SURFACE)}
           role="listbox"
           // keep the focus in the field while clicking an item
           onMouseDown={(e) => e.preventDefault()}
@@ -140,11 +140,8 @@ export default function ColumnPicker({ columns, value, onChange, frequent = [], 
             <div key={`${it.value}-${i}`}>
               {it.group && <div className="px-2 pb-0.5 pt-1.5 text-[10.5px] font-semibold uppercase tracking-wider text-ink-3">{it.group}</div>}
               <div
-                data-index={i}
-                role="option"
-                aria-selected={i === cursor}
-                className={cx('flex cursor-default items-center gap-2 rounded-md px-2 py-1', i === cursor ? 'bg-sel text-ink' : 'text-ink-2', it.value === value && 'font-semibold')}
-                onMouseEnter={() => setCursor(i)}
+                {...nav.optionProps(i, it.value === value)}
+                className={nav.rowClass(i, cx('gap-2 px-2', it.value === value && 'font-semibold'))}
                 onClick={() => choose(it.value, false)}
               >
                 <span className="min-w-0 flex-1 truncate">

@@ -30,6 +30,21 @@ describe('column display', () => {
     expect(meta[4]).toMatchObject({ numeric: false, foreignKey: null });
   });
 
+  it('ENUM and SET columns carry their values (the header only shows "enum")', () => {
+    const structure: TableStructure = {
+      name: 'users',
+      kind: 'table',
+      columns: [col('crm_access', "enum('no','yes')"), col('tags', "set('a','b','c')"), col('note', 'text')],
+      indexes: [],
+      foreignKeys: [],
+      ddl: null,
+    };
+    const meta = columnMeta(structure.columns.map((c) => ({ name: c.name, typeName: 'x' })), structure);
+    expect(meta[0]).toMatchObject({ typeHint: 'enum', enum: { values: ['no', 'yes'], multiple: false } });
+    expect(meta[1]).toMatchObject({ enum: { values: ['a', 'b', 'c'], multiple: true } });
+    expect(meta[2].enum).toBeNull();
+  });
+
   it('names weekdays and reads booleans', () => {
     expect(weekdayName(1)).toBe('Mon');
     expect(weekdayName('7')).toBe('Sun');

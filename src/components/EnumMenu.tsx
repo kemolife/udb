@@ -1,0 +1,218 @@
+import { Check, ChevronDown } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { BACKDROP_Z, CLICK_OUTSIDE_IGNORE, useDismiss, type DismissReason } from '../lib/useDismiss';
+import { LIST_SURFACE, useListNav } from '../lib/useListNav';
+import { cx } from '../lib/ui';
+
+/** `a, b` or `a,b` → ['a', 'b'] */
+export const splitValues = (v: string) =>
+  v
+    .split(',')
+    .map((x) => x.trim())
+    .filter((x) => x !== '');
+
+/** Values of a `multiple` choice in the type's order, so they read the same as the menu */
+export function toggleValue(options: readonly string[], chosen: readonly string[], o: string): string[] {
+  return chosen.includes(o) ? chosen.filter((c) => c !== o) : options.filter((x) => x === o || chosen.includes(x));
+}
+
+/** Screen box the menu opens next to: a field or a grid cell */
+export interface Anchor {
+  left: number;
+  top: number;
+  bottom: number;
+  width: number;
+}
+
+const MAX_H = 260;
+const ROW_H = 26;
+
+/** Below the anchor, or above it when it does not fit below; fixed, so a scrolling panel does not cut it off */
+export function menuPosition(a: Anchor, count: number, view = { width: window.innerWidth, height: window.innerHeight }): React.CSSProperties {
+  const h = Math.min(MAX_H, Math.max(1, count) * ROW_H + 10);
+  const width = Math.max(a.width, 160);
+  const left = Math.max(8, Math.min(a.left, view.width - width - 8));
+  const below = view.height - a.bottom - 8;
+  const above = a.top - 8;
+  if (below >= h || below >= above) return { left, width, top: a.bottom + 4, maxHeight: Math.min(MAX_H, below - 4) };
+  return { left, width, bottom: view.height - a.top + 4, maxHeight: Math.min(MAX_H, above - 4) };
+}
+
+export type EnumCloseReason = 'pick' | 'tab' | DismissReason;
+
+interface ListProps {
+  options: readonly string[];
+  chosen: readonly string[];
+  /** a click toggles a value and the list stays open */
+  multiple?: boolean;
+  onChoose: (value: string) => void;
+  onClose: (reason: EnumCloseReason) => void;
+  /** where it opens (window coordinates) */
+  anchor: Anchor;
+  /** start on the first value with this prefix (a key typed on a grid cell) */
+  initialText?: string;
+  ariaLabel: string;
+}
+
+/**
+ * The open menu of ENUM values, like a native macOS popup menu. A modal popup (useDismiss): nothing behind it
+ * scrolls, a click outside only closes it, a window resize closes it. Keys: arrows, Home and End move; typing jumps
+ * to a value; Enter or Space picks; Esc and Tab close. No key reaches what is behind it.
+ */
+export function EnumList({ options, chosen, multiple = false, onChoose, onClose, anchor, initialText, ariaLabel }: ListProps) {
+  const startAt = () => {
+    const typed = initialText?.toLowerCase();
+    const i = typed ? options.findIndex((o) => o.toLowerCase().startsWith(typed)) : options.findIndex((o) => chosen.includes(o));
+    return Math.max(0, i);
+  };
+  const nav = useListNav(options.length, true, startAt());
+  const typed = useRef({ text: initialText?.toLowerCase() ?? '', at: Date.now() });
+  useDismiss(nav.listRef, onClose, true, true, true);
+
+  useEffect(() => nav.listRef.current?.focus(), [nav.listRef]);
+
+  const choose = (o: string) => {
+    onChoose(o);
+    if (!multiple) onClose('pick');
+  };
+  const onKey = (e: React.KeyboardEvent) => {
+    // no key reaches the form (Enter = Apply) or the grid behind
+    e.stopPropagation();
+    if (e.key === 'Tab') {
+      onClose('tab');
+      return; // let the focus move on
+    }
+    e.preventDefault();
+    if (e.key === 'ArrowDown') nav.step(1);
+    else if (e.key === 'ArrowUp') nav.step(-1);
+    else if (e.key === 'Home' || e.key === 'PageUp') nav.first();
+    else if (e.key === 'End' || e.key === 'PageDown') nav.last();
+    else if (e.key === 'Enter' || e.key === ' ') {
+      const o = options[nav.cursor];
+      if (o !== undefined) choose(o);
+      else onClose('pick');
+    } else if (e.key === 'Escape') onClose('escape');
+    else if (e.key.length === 1 && !e.metaKey && !e.ctrlKey && !e.altKey) {
+      // type-ahead: letters typed within a second add up to a prefix
+      const now = Date.now();
+      const text = (now - typed.current.at < 1000 ? typed.current.text : '') + e.key.toLowerCase();
+      typed.current = { text, at: now };
+      const hit = options.findIndex((o) => o.toLowerCase().startsWith(text));
+      if (hit >= 0) nav.setCursor(hit);
+    }
+  };
+
+  return createPortal(
+    <div
+      ref={nav.listRef}
+      id={nav.listId}
+      tabIndex={-1}
+      className={cx('fade-in fixed text-[12.5px] outline-none', LIST_SURFACE, CLICK_OUTSIDE_IGNORE)}
+      style={{ ...menuPosition(anchor, options.length), zIndex: BACKDROP_Z + 1 }}
+      role="listbox"
+      aria-multiselectable={multiple || undefined}
+      aria-activedescendant={nav.activeId}
+      aria-label={ariaLabel}
+      onKeyDown={onKey}
+      data-testid="enum-list"
+    >
+      {options.length === 0 && <div className="px-2 py-1.5 text-ink-3">The type has no values</div>}
+      {options.map((o, i) => (
+        <div key={o} {...nav.optionProps(i, chosen.includes(o))} className={nav.rowClass(i, 'gap-1.5 pl-1 pr-2')} onClick={() => choose(o)}>
+          <Check size={13} className={cx('shrink-0', !chosen.includes(o) && 'invisible')} />
+          <span className={cx('mono min-w-0 flex-1 truncate', o === '' && 'text-ink-3')}>{o === '' ? '(empty)' : o}</span>
+        </div>
+      ))}
+    </div>,
+    document.getElementById('portal') ?? document.body,
+  );
+}
+
+interface Props {
+  /** the values of the ENUM / SET type */
+  options: readonly string[];
+  /** with `multiple`, a comma separated list */
+  value: string;
+  onChange: (value: string) => void;
+  /** IN / NOT IN and SET columns: a click toggles a value and the menu stays open */
+  multiple?: boolean;
+  /** joins `multiple` values: ", " for a filter, "," for a SET value */
+  separator?: string;
+  autoFocus?: boolean;
+  placeholder?: string;
+  /** a row panel field: no border until hovered, like the text fields next to it */
+  compact?: boolean;
+  ariaLabel: string;
+}
+
+/**
+ * Value field of an ENUM / SET column: a popup button with the type's values, like the macOS popup menu TablePlus uses.
+ * Space, the arrows or a click open it; Enter on the closed button is left to the form around it.
+ * A popover around it needs no wiring: the open list is the topmost popup, so only it reacts to clicks and keys.
+ */
+export default function EnumMenu({ options, value, onChange, multiple = false, separator = ', ', autoFocus, placeholder, compact, ariaLabel }: Props) {
+  const [anchor, setAnchor] = useState<Anchor | null>(null);
+  const button = useRef<HTMLButtonElement>(null);
+
+  const chosen = multiple ? splitValues(value) : value === '' ? [] : [value];
+
+  const open = () => {
+    const r = button.current?.getBoundingClientRect();
+    if (r) setAnchor({ left: r.left, top: r.top, bottom: r.bottom, width: r.width });
+  };
+  const close = (reason: EnumCloseReason) => {
+    setAnchor(null);
+    if (reason !== 'tab' && reason !== 'blur') button.current?.focus();
+  };
+
+  useEffect(() => {
+    if (autoFocus) button.current?.focus();
+  }, [autoFocus]);
+
+  const onButtonKey = (e: React.KeyboardEvent) => {
+    if (e.key === ' ' || e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      open();
+    }
+  };
+
+  const label = chosen.join(separator);
+
+  return (
+    <div className="min-w-0 flex-1">
+      <button
+        ref={button}
+        type="button"
+        className={cx(
+          compact
+            ? 'mono flex h-7 w-full items-center gap-1.5 rounded-md border border-transparent px-2 text-left text-[12px] text-ink outline-none hover:border-line focus:border-sel-strong focus:bg-surface'
+            : 'field flex h-8 w-full items-center gap-1.5 px-2 text-left',
+          anchor && 'border-sel-strong shadow-[0_0_0_3px_var(--sel)]',
+        )}
+        onClick={() => (anchor ? close('pick') : open())}
+        onKeyDown={onButtonKey}
+        aria-haspopup="listbox"
+        aria-expanded={!!anchor}
+        aria-label={ariaLabel}
+        data-testid="enum-menu"
+      >
+        <span className={cx('mono min-w-0 flex-1 truncate', !compact && 'text-[12.5px]', !label && (compact ? 'text-[var(--null-faint)]' : 'text-ink-3'))}>
+          {label || placeholder || (multiple ? 'Choose values' : 'Choose a value')}
+        </span>
+        <ChevronDown size={14} className="shrink-0 text-ink-3" />
+      </button>
+      {anchor && (
+        <EnumList
+          options={options}
+          chosen={chosen}
+          multiple={multiple}
+          onChoose={(o) => onChange(multiple ? toggleValue(options, chosen, o).join(separator) : o)}
+          onClose={close}
+          anchor={anchor}
+          ariaLabel={ariaLabel}
+        />
+      )}
+    </div>
+  );
+}

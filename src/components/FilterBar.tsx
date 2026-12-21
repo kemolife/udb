@@ -2,12 +2,14 @@ import { ArrowDown, ArrowUp, Code2, Filter, Plus, X } from 'lucide-react';
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { FilterColumn } from '../lib/filterComplete';
-import { FILTER_OPS, NO_VALUE_OPS, RAW_SQL, enumValues, newRule, quoteIdent, ruleLabel, type FilterOp, type FilterRule } from '../lib/filters';
+import { enumChoices } from '../lib/columns';
+import { FILTER_OPS, NO_VALUE_OPS, RAW_SQL, newRule, quoteIdent, ruleLabel, type FilterOp, type FilterRule } from '../lib/filters';
 import ColumnPicker from './ColumnPicker';
 import { loadFilterUsage, rankColumns, rankOps, recordFilterUse, type FilterUsage } from '../lib/filterUsage';
 import type { Engine, SortSpec } from '../lib/types';
 import { MOD, cx } from '../lib/ui';
 import { useDismiss, type DismissReason } from '../lib/useDismiss';
+import EnumMenu from './EnumMenu';
 import FilterInput, { type FilterInputHandle } from './FilterInput';
 
 export type FilterMode = 'chips' | 'sql';
@@ -290,7 +292,7 @@ function RuleEditor({
   useEffect(() => {
     setSuggestions([]);
     if (draft.column === RAW_SQL) return;
-    const fromType = enumValues(columns.find((c) => c.name === draft.column)?.type ?? '');
+    const fromType = enumChoices(columns.find((c) => c.name === draft.column)?.type ?? '')?.values;
     if (fromType) {
       setSuggestions(fromType);
       return;
@@ -304,6 +306,10 @@ function RuleEditor({
     };
   }, [draft.column, columns, suggestValues]);
   const listId = `values-${draft.id}`;
+  // an ENUM / SET column compared by exact value: a menu of the type's values instead of a text field
+  const enumOptions = draft.column === RAW_SQL ? null : (enumChoices(columns.find((c) => c.name === draft.column)?.type ?? '')?.values ?? null);
+  const multiple = draft.op === 'IN' || draft.op === 'NOT IN';
+  const enumMenu = enumOptions !== null && (multiple || draft.op === '=' || draft.op === '<>');
   const opRef = useRef<HTMLSelectElement>(null);
   const raw = draft.column === RAW_SQL;
   const needsValue = !raw && !NO_VALUE_OPS.includes(draft.op);
@@ -351,7 +357,12 @@ function RuleEditor({
             aria-label="SQL condition"
           />
         ) : (
-          needsValue && (
+          needsValue &&
+          (enumMenu ? (
+            <div className="flex items-center gap-2" onKeyDown={onKey}>
+              <EnumMenu options={enumOptions} value={draft.value} onChange={(value) => set({ value })} multiple={multiple} autoFocus={!!rule} ariaLabel="Value" />
+            </div>
+          ) : (
             <div className="flex items-center gap-2">
               <input
                 className="field field-mono h-8"
@@ -375,7 +386,7 @@ function RuleEditor({
                 </>
               )}
             </div>
-          )
+          ))
         )}
         <div className="flex items-center gap-2 pt-1">
           <label className="flex items-center gap-1.5 text-ink-2">

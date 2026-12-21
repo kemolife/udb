@@ -17,6 +17,7 @@ import { boolValue, weekdayName, type ColumnMeta } from '../lib/columns';
 import { isSqlExpr, type Cell, type ResultColumn, type SortSpec } from '../lib/types';
 import { cellStats, formatCell, formatNumber, withAlpha } from '../lib/ui';
 import { useApp } from '../store/app';
+import { CHEVRON_W, GridRowsVersion, enumCellRenderer, isEnumCell, onChevron, type EnumCell } from './enumCell';
 
 export type RowState = 'edited' | 'inserted' | 'deleted' | null;
 
@@ -165,6 +166,8 @@ function fkArrowX(rect: { x: number; width: number }, alignRight: boolean, value
   return alignRight ? rect.x + rect.width - PAD - valueWidth - ARROW_W - 2 : rect.x + rect.width - PAD - ARROW_W + 2;
 }
 
+const customRenderers = [enumCellRenderer];
+
 const DataGrid = forwardRef<DataGridHandle, DataGridProps>(function DataGrid(props, ref) {
   const { columns, meta, rowCount, getValue, getRowState, isCellEdited, editable, onEdit, onSelectRows, sort, onHeaderClick, onDeleteRows, onCellMenu, onHeaderMenu, onOpenForeignKey } = props;
   const themeKey = useThemeKey();
@@ -175,6 +178,8 @@ const DataGrid = forwardRef<DataGridHandle, DataGridProps>(function DataGrid(pro
   const [moreRight, setMoreRight] = useState(false);
   /** foreign key cell whose ↗ button is under the mouse: `col,row` */
   const [fkHover, setFkHover] = useState<string | null>(null);
+  /** ENUM / SET cell whose ⌄ is under the mouse: `col,row` */
+  const [enumHover, setEnumHover] = useState<string | null>(null);
   const editorRef = useRef<DataEditorRef | null>(null);
 
   const cellFont = `${theme.baseFontStyle} ${palette.mono}`;
@@ -228,6 +233,7 @@ const DataGrid = forwardRef<DataGridHandle, DataGridProps>(function DataGrid(pro
           let cw = textWidth(text, cellFont) + 2 * PAD + 4;
           if (m?.foreignKey && v !== null) cw += ARROW_W;
           if (m?.weekday && weekdayName(v)) cw += 34;
+          if (m?.enum) cw += CHEVRON_W;
           w = Math.max(w, cw);
         }
       return Math.round(Math.min(Math.max(w, 56), 380));
@@ -263,6 +269,23 @@ const DataGrid = forwardRef<DataGridHandle, DataGridProps>(function DataGrid(pro
       // DEFAULT / CURRENT_TIMESTAMP set from the row panel: shown faint, edited as an empty field
       const isExpr = isSqlExpr(value);
       const text = isNull ? NULL_MARK : formatCell(value);
+      const faint = isNull ? { textDark: palette.nullFaint, ...editedBg } : isExpr ? { textDark: palette.text3, ...editedBg } : edited ? editedBg : undefined;
+      if (m?.enum) {
+        // ENUM / SET: the value menu is the cell's editor; `readonly` alone decides the ⌄, the hit test and the menu
+        const hot = !readonly && enumHover === `${col},${row}`;
+        const cell: EnumCell = {
+          kind: GridCellKind.Custom,
+          data: { kind: 'enum-cell', value: isNull || isExpr ? null : text, display: text, choices: m.enum, hot },
+          copyData: isNull || isExpr ? '' : text,
+          allowOverlay: !readonly,
+          readonly,
+          themeOverride: faint,
+          // a click on the ⌄ opens the menu at once; elsewhere a second click does, as for text
+          activationBehaviorOverride: hot ? 'single-click' : undefined,
+          cursor: hot ? 'pointer' : undefined,
+        };
+        return cell;
+      }
       return {
         kind: GridCellKind.Text,
         data: isNull || isExpr ? '' : text,
@@ -282,7 +305,7 @@ const DataGrid = forwardRef<DataGridHandle, DataGridProps>(function DataGrid(pro
         cursor: fkHover === `${col},${row}` ? 'pointer' : undefined,
       };
     },
-    [getValue, colMeta, getRowState, isCellEdited, editable, palette, alignRight, fkHover],
+    [getValue, colMeta, getRowState, isCellEdited, editable, palette, alignRight, fkHover, enumHover],
   );
 
   const getRowThemeOverride = useCallback(
@@ -359,6 +382,16 @@ const DataGrid = forwardRef<DataGridHandle, DataGridProps>(function DataGrid(pro
     [colMeta, onOpenForeignKey, getValue, alignRight, cellFont],
   );
 
+  /** is the mouse on the ⌄ of an ENUM / SET cell that can be edited? (the cell's own `readonly` decides) */
+  const onEnumChevron = useCallback(
+    (col: number, row: number, localX: number, width: number) => {
+      if (!colMeta(col)?.enum) return false;
+      const cell = getCellContent([col, row]);
+      return isEnumCell(cell) && !cell.readonly && onChevron(localX, width);
+    },
+    [colMeta, getCellContent],
+  );
+
   const drawHeader: DrawHeaderCallback = useCallback(
     (args) => {
       const { ctx, rect, columnIndex } = args;
@@ -430,11 +463,14 @@ const DataGrid = forwardRef<DataGridHandle, DataGridProps>(function DataGrid(pro
         onEdit?.(row, col, newValue.data ? '1' : '0');
         return;
       }
-      if (newValue.kind !== GridCellKind.Text) return;
+      const text = isEnumCell(newValue) ? newValue.data.value : newValue.kind === GridCellKind.Text ? newValue.data : null;
+      if (text === null) return;
       // opening the editor on NULL / DEFAULT and leaving it empty keeps the value
       const old = getValue(row, col);
-      if (newValue.data === '' && (old === null || isSqlExpr(old))) return;
-      onEdit?.(row, col, newValue.data);
+      if (text === '' && (old === null || isSqlExpr(old))) return;
+      // a menu closed on the value it had is no edit
+      if (isEnumCell(newValue) && old !== null && !isSqlExpr(old) && text === String(old)) return;
+      onEdit?.(row, col, text);
     },
     [onEdit, getValue],
   );
@@ -449,58 +485,63 @@ const DataGrid = forwardRef<DataGridHandle, DataGridProps>(function DataGrid(pro
 
   return (
     <div className="relative min-h-0 flex-1" data-testid="data-grid">
-      <DataEditor
-        ref={editorRef}
-        width="100%"
-        height="100%"
-        columns={gridColumns}
-        rows={rowCount}
-        getCellContent={getCellContent}
-        getRowThemeOverride={getRowThemeOverride}
-        drawCell={drawCell}
-        drawHeader={meta ? drawHeader : undefined}
-        onCellEdited={editable ? onCellEdited : undefined}
-        gridSelection={selection}
-        onGridSelectionChange={onSelectionChange}
-        getCellsForSelection
-        rowMarkers="clickable-number"
-        smoothScrollX
-        smoothScrollY
-        rowHeight={28}
-        headerHeight={meta ? 40 : 30}
-        theme={theme}
-        onColumnResize={(col, newSize) => setWidths((w) => ({ ...w, [String(col.id)]: newSize }))}
-        onHeaderClicked={(i) => onHeaderClick?.(columns[i].name)}
-        onVisibleRegionChanged={(range) => setMoreRight(range.x + range.width < columns.length)}
-        onCellClicked={([col, row], e) => {
-          if (!colMeta(col)?.foreignKey || !onOpenForeignKey) return;
-          const value = getValue(row, col);
-          if (value === null || isSqlExpr(value)) return;
-          if (e.metaKey || e.ctrlKey || onFkButton(col, row, e.localEventX, e.bounds.width)) onOpenForeignKey(row, col);
-        }}
-        onItemHovered={(e) => {
-          const key = e.kind === 'cell' && onFkButton(e.location[0], e.location[1], e.localEventX, e.bounds.width) ? `${e.location[0]},${e.location[1]}` : null;
-          setFkHover((cur) => (cur === key ? cur : key));
-        }}
-        onHeaderContextMenu={(col, e) => {
-          if (!onHeaderMenu || col < 0 || !columns[col]) return;
-          e.preventDefault();
-          onHeaderMenu(columns[col].name, e.bounds.x + e.localEventX, e.bounds.y + e.localEventY);
-        }}
-        onCellContextMenu={([col, row], e) => {
-          if (!onCellMenu || col < 0) return;
-          e.preventDefault();
-          onCellMenu(row, col, e.bounds.x + e.localEventX, e.bounds.y + e.localEventY);
-        }}
-        onDelete={(sel) => {
-          // whole rows (picked with the row numbers): mark them for deletion instead of emptying their cells
-          const rows = sel.rows.toArray();
-          if (!rows.length) return true;
-          onDeleteRows?.(rows);
-          return false;
-        }}
-        keybindings={{ search: true, copy: true, paste: !!editable, selectAll: true }}
-      />
+      <GridRowsVersion.Provider value={getValue}>
+        <DataEditor
+          ref={editorRef}
+          width="100%"
+          height="100%"
+          columns={gridColumns}
+          rows={rowCount}
+          getCellContent={getCellContent}
+          customRenderers={customRenderers}
+          getRowThemeOverride={getRowThemeOverride}
+          drawCell={drawCell}
+          drawHeader={meta ? drawHeader : undefined}
+          onCellEdited={editable ? onCellEdited : undefined}
+          gridSelection={selection}
+          onGridSelectionChange={onSelectionChange}
+          getCellsForSelection
+          rowMarkers="clickable-number"
+          smoothScrollX
+          smoothScrollY
+          rowHeight={28}
+          headerHeight={meta ? 40 : 30}
+          theme={theme}
+          onColumnResize={(col, newSize) => setWidths((w) => ({ ...w, [String(col.id)]: newSize }))}
+          onHeaderClicked={(i) => onHeaderClick?.(columns[i].name)}
+          onVisibleRegionChanged={(range) => setMoreRight(range.x + range.width < columns.length)}
+          onCellClicked={([col, row], e) => {
+            if (!colMeta(col)?.foreignKey || !onOpenForeignKey) return;
+            const value = getValue(row, col);
+            if (value === null || isSqlExpr(value)) return;
+            if (e.metaKey || e.ctrlKey || onFkButton(col, row, e.localEventX, e.bounds.width)) onOpenForeignKey(row, col);
+          }}
+          onItemHovered={(e) => {
+            const key = e.kind === 'cell' && onFkButton(e.location[0], e.location[1], e.localEventX, e.bounds.width) ? `${e.location[0]},${e.location[1]}` : null;
+            setFkHover((cur) => (cur === key ? cur : key));
+            const enumKey = e.kind === 'cell' && onEnumChevron(e.location[0], e.location[1], e.localEventX, e.bounds.width) ? `${e.location[0]},${e.location[1]}` : null;
+            setEnumHover((cur) => (cur === enumKey ? cur : enumKey));
+          }}
+          onHeaderContextMenu={(col, e) => {
+            if (!onHeaderMenu || col < 0 || !columns[col]) return;
+            e.preventDefault();
+            onHeaderMenu(columns[col].name, e.bounds.x + e.localEventX, e.bounds.y + e.localEventY);
+          }}
+          onCellContextMenu={([col, row], e) => {
+            if (!onCellMenu || col < 0) return;
+            e.preventDefault();
+            onCellMenu(row, col, e.bounds.x + e.localEventX, e.bounds.y + e.localEventY);
+          }}
+          onDelete={(sel) => {
+            // whole rows (picked with the row numbers): mark them for deletion instead of emptying their cells
+            const rows = sel.rows.toArray();
+            if (!rows.length) return true;
+            onDeleteRows?.(rows);
+            return false;
+          }}
+          keybindings={{ search: true, copy: true, paste: !!editable, selectAll: true }}
+        />
+      </GridRowsVersion.Provider>
       {stats && (
         <div
           className="pointer-events-none absolute bottom-2 right-3 z-10 flex gap-3 rounded-md border border-line bg-surface/95 px-2.5 py-1 text-[11.5px] tabular-nums text-ink-2 shadow-sm"

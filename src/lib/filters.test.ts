@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { RAW_SQL, cellLiteral, compileFilter, enumValues, newRule, ruleCondition, ruleForValue, stringLiteral, type FilterRule } from './filters';
+import { enumValues } from './columns';
+import { RAW_SQL, cellLiteral, compileFilter, newRule, ruleCondition, ruleForValue, stringLiteral, type FilterRule } from './filters';
 
 const rule = (column: string, op: FilterRule['op'], value = '', extra: Partial<FilterRule> = {}): FilterRule => ({ ...newRule(column, op, value), ...extra });
 const types = { id: 'bigint unsigned', name: 'varchar(255)', price: 'decimal(10,2)' };

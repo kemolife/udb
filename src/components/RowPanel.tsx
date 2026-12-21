@@ -3,12 +3,14 @@ import { ResizeHandle, usePanelWidth } from '../lib/panelWidth';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { pickTextFileContent } from '../lib/api';
+import { enumChoices } from '../lib/columns';
 import { prettyJson, valueOptions, type FieldInfo, type ValueOption } from '../lib/fieldValues';
 import { useDismiss } from '../lib/useDismiss';
 import { useApp } from '../store/app';
 import { isSqlExpr, type Cell, type Engine, type ResultColumn, type TableStructure } from '../lib/types';
 import { cx } from '../lib/ui';
 import type { RowState } from './DataGrid';
+import EnumMenu from './EnumMenu';
 
 interface Props {
   columns: ResultColumn[];
@@ -140,6 +142,8 @@ function Field({ name, info, foreignKey, edited, engine, isNewRow, value, readOn
     if (draft !== text || ((value === null || expr) && draft !== '')) onCommit(draft);
   };
   const options = readOnly ? [] : valueOptions(info, engine, isNewRow, value);
+  // ENUM / SET: pick from the type's values
+  const choices = readOnly ? null : enumChoices(info.type);
   const placeholder = expr ?? (value === null ? 'null' : '');
 
   const choose = async (o: ValueOption) => {
@@ -180,7 +184,18 @@ function Field({ name, info, foreignKey, edited, engine, isNewRow, value, readOn
         </div>
       </div>
       <div className="flex min-w-0 items-start gap-0.5">
-        {multiline ? (
+        {choices ? (
+          <EnumMenu
+            options={choices.values}
+            value={text}
+            onChange={(v) => v !== text && onCommit(v)}
+            multiple={choices.multiple}
+            separator=","
+            placeholder={placeholder || 'Choose a value'}
+            compact
+            ariaLabel={name}
+          />
+        ) : multiline ? (
           <textarea
             className={cx(inputClass, 'min-h-[52px] resize-y py-1')}
             value={draft}
