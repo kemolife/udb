@@ -120,7 +120,9 @@ impl PostgresSession {
         let mut first_error = None;
         let mut failed = false;
         for st in statements {
-            let ran = self.run_tracked(&tx.c, &st.text, max_rows, true).await;
+            // a cursor only in the READ ONLY transaction: in a read-write one, stopping early would run a
+            // SELECT with side effects (`SELECT archive(id) FROM t`) on only part of the rows and commit that
+            let ran = self.run_tracked(&tx.c, &st.text, max_rows, locked).await;
             if let (Ok(_), Some(m)) = (&ran, &marker) {
                 if let Err(e) = still_read_only(&tx.c, m).await {
                     return tx.end(Err(e), false).await;
@@ -240,8 +242,10 @@ impl PostgresSession {
     /// Runs one statement and reads at most `max_rows` rows, all in text format (the server's own text for
     /// every value). Column types come from preparing the statement; preparing also refuses more than one
     /// statement. With `stop_early`, a plain query is read through a cursor, so the server stops after
-    /// `max_rows` (cancelling it instead would abort the whole transaction). Other statements with rows
-    /// (`INSERT … RETURNING`, data-changing `WITH`) run to the end and the extra rows are dropped.
+    /// `max_rows` (cancelling it instead would abort the whole transaction). Pass `stop_early` only in a
+    /// READ ONLY transaction: a SELECT can call functions with side effects, and in a read-write transaction
+    /// stopping early would commit them for part of the rows. Without it, and for other statements with rows
+    /// (`INSERT … RETURNING`, data-changing `WITH`), the statement runs to the end and the extra rows are dropped.
     async fn run_query(&self, c: &Client, sql: &str, max_rows: usize, stop_early: bool) -> AppResult<QueryResult> {
         let start = Instant::now();
         let stmt = c.prepare(sql).await?;
@@ -523,8 +527,26 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn stops_reading_at_the_row_limit() {
+    async fn a_read_write_select_runs_on_every_row() {
         let Some(s) = session(false).await else { return };
+        let (t, log, f) = ("rowline_pg_side_t", "rowline_pg_side_log", "rowline_pg_side_f");
+        s.execute(None, None, &format!(
+            "DROP TABLE IF EXISTS {t}, {log}; DROP FUNCTION IF EXISTS {f}(int);
+             CREATE TABLE {t} (id int); INSERT INTO {t} SELECT generate_series(1, 20);
+             CREATE TABLE {log} (id int);
+             CREATE FUNCTION {f}(i int) RETURNS int VOLATILE LANGUAGE plpgsql AS $$ BEGIN INSERT INTO {log} VALUES (i); RETURN i; END $$"
+        ), 10, false).await.unwrap();
+        // a SELECT with side effects must not stop after max_rows and commit only part of them
+        let r = s.execute(None, None, &format!("select {f}(id) from {t}"), 5, false).await.unwrap();
+        assert_eq!((r[0].rows.len(), r[0].truncated), (5, true));
+        let n = s.execute(None, None, &format!("select count(*) from {log}"), 1, false).await.unwrap();
+        assert_eq!(n[0].rows[0][0], json!(20), "the function ran for every row");
+        s.execute(None, None, &format!("DROP TABLE {t}, {log}; DROP FUNCTION {f}(int)"), 1, false).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_locked_tab_stops_reading_at_the_row_limit() {
+        let Some(s) = session(true).await else { return };
         let start = Instant::now();
         // 100,000 slow rows would take far longer than the limit allows
         let r = s
