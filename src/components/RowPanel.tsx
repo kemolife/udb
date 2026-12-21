@@ -1,14 +1,15 @@
-import { KeyRound, Link2, MoreHorizontal, Search } from 'lucide-react';
+import { KeyRound, Link2, Maximize2, MoreHorizontal, Search } from 'lucide-react';
 import { ResizeHandle, usePanelWidth } from '../lib/panelWidth';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { pickTextFileContent } from '../lib/api';
 import { enumChoices } from '../lib/columns';
-import { prettyJson, specialCell, specialOf, specialValues, valueOptions, type FieldInfo, type ValueOption } from '../lib/fieldValues';
+import { canOpenInEditor, prettyJson, specialCell, specialOf, specialValues, valueOptions, type FieldInfo, type ValueOption } from '../lib/fieldValues';
 import { useDismiss } from '../lib/useDismiss';
 import { useApp } from '../store/app';
 import { isSqlExpr, type Cell, type Engine, type ResultColumn, type TableStructure } from '../lib/types';
 import { cx } from '../lib/ui';
+import ValueEditor from './ValueEditor';
 import type { RowState } from './DataGrid';
 import EnumMenu from './EnumMenu';
 
@@ -146,6 +147,8 @@ function Field({ name, info, foreignKey, edited, engine, isNewRow, value, readOn
   const choices = readOnly ? null : enumChoices(info.type);
   const options = readOnly || choices ? [] : valueOptions(info, engine, isNewRow, value);
   const placeholder = expr ?? (value === null ? 'null' : '');
+  const canExpand = !choices && canOpenInEditor(info.type);
+  const [expanded, setExpanded] = useState(false);
 
   const choose = async (o: ValueOption) => {
     setMenu(null);
@@ -223,6 +226,17 @@ function Field({ name, info, foreignKey, edited, engine, isNewRow, value, readOn
             }}
           />
         )}
+        {canExpand && (
+          <button
+            className="icon-btn mt-0.5 h-6 w-6 shrink-0 opacity-0 group-hover:opacity-100 focus:opacity-100"
+            onClick={() => setExpanded(true)}
+            title="Open in editor"
+            aria-label={`Open ${name} in editor`}
+            data-testid="field-expand"
+          >
+            <Maximize2 size={12} />
+          </button>
+        )}
         {options.length > 0 && (
           <button
             className={cx('icon-btn mt-0.5 h-6 w-6 shrink-0 opacity-0 group-hover:opacity-100 focus:opacity-100', menu && 'bg-surface-2 text-ink opacity-100')}
@@ -238,6 +252,21 @@ function Field({ name, info, foreignKey, edited, engine, isNewRow, value, readOn
           </button>
         )}
       </div>
+      {expanded &&
+        createPortal(
+          <ValueEditor
+            name={name}
+            type={info.type}
+            value={draft}
+            readOnly={readOnly}
+            onApply={(t) => {
+              setDraft(t);
+              if (t !== text || ((value === null || expr) && t !== '')) onCommit(t);
+            }}
+            onClose={() => setExpanded(false)}
+          />,
+          document.body,
+        )}
       {menu &&
         createPortal(
           <div

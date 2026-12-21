@@ -2,6 +2,7 @@ import { sql as sqlLang } from '@codemirror/lang-sql';
 import { Prec } from '@codemirror/state';
 import { EditorView, keymap } from '@codemirror/view';
 import CodeMirror, { type ReactCodeMirrorRef } from '@uiw/react-codemirror';
+import { useIsDark } from '../lib/useIsDark';
 import { ChevronDown, FileDown, History as HistoryIcon, Play, PlayCircle, Save, Square, WandSparkles } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { format as formatSql } from 'sql-formatter';
@@ -40,7 +41,6 @@ export default function QueryTabView({ tab, active }: { tab: QueryTab; active: b
   const session = useWs((w) => w.session);
   const { updateTab, refreshObjects, unlockWrites } = useWsActions();
   const toast = useApp((s) => s.toast);
-  const themeMode = useApp((s) => s.theme);
   const id = session.connectionId;
   const engine = session.config.engine;
   const database = isServer(engine) ? session.database : null;
@@ -96,10 +96,7 @@ export default function QueryTabView({ tab, active }: { tab: QueryTab; active: b
     if (active) setTimeout(() => editorRef.current?.view?.focus(), 0);
   }, [active]);
 
-  const isDark = useMemo(() => {
-    if (themeMode !== 'system') return themeMode === 'dark';
-    return window.matchMedia?.('(prefers-color-scheme: dark)').matches ?? false;
-  }, [themeMode]);
+  const isDark = useIsDark();
 
   /** Runs this SQL and adds the result as a new run */
   const runText = useCallback(

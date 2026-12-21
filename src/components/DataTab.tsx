@@ -18,6 +18,7 @@ import {
   type History,
 } from '../lib/changes';
 import { columnMeta } from '../lib/columns';
+import { canOpenInEditor } from '../lib/fieldValues';
 import { exportRows } from '../lib/export';
 import { compileFilter, ruleForValue, type FilterRule } from '../lib/filters';
 import { isServer, prodLocked, splitTableKey } from '../lib/engine';
@@ -25,7 +26,7 @@ import { structureWithKeys } from '../lib/virtualKeys';
 import { useReferencing, useSchema, useVirtualKeys } from '../store/schema';
 import type { Relation } from '../lib/diagram';
 import { primaryKeyAt, validRowIndexes } from '../lib/rows';
-import type { Cell, QueryResult, RowValues, SortSpec, TableStructure } from '../lib/types';
+import { isSqlExpr, type Cell, type QueryResult, type RowValues, type SortSpec, type TableStructure } from '../lib/types';
 import { MOD, cx, formatCount, matchKey } from '../lib/ui';
 import { useApp, type TableTab } from '../store/app';
 import { useWs, useWsActions } from '../store/workspace';
@@ -33,6 +34,7 @@ import DataGrid, { type DataGridHandle, type RowState } from './DataGrid';
 import ReviewDialog from './ReviewDialog';
 import RowPanel from './RowPanel';
 import StructureView from './StructureView';
+import ValueEditor from './ValueEditor';
 import CellMenu from './CellMenu';
 import ColumnsMenu, { HeaderMenu, type ColumnChoice } from './ColumnsMenu';
 import { loadHidden, saveHidden, visibleIndexes } from '../lib/hiddenColumns';
@@ -88,6 +90,8 @@ export default function DataTab({ tab, active }: { tab: TableTab; active: boolea
   const [review, setReview] = useState<string[] | null>(null);
   const [saving, setSaving] = useState(false);
   const [cellMenu, setCellMenu] = useState<{ row: number; col: number; x: number; y: number } | null>(null);
+  // the cell open in the large value editor (col: index in `columns`)
+  const [editorCell, setEditorCell] = useState<{ row: number; col: number } | null>(null);
   const gridRef = useRef<DataGridHandle>(null);
   const filterRef = useRef<FilterBarHandle>(null);
   const loadSeq = useRef(0);
@@ -705,12 +709,27 @@ export default function DataTab({ tab, active }: { tab: TableTab; active: boolea
           referencing={referencing
             .filter((r) => r.toColumns[0] === columns[cellMenu.col].name)
             .map((r) => ({ label: `${r.from}.${r.fromColumns[0]}${r.guessed ? ' (guessed)' : ''}`, onOpen: () => openReferencing(cellMenu.row, r) }))}
+          onOpenEditor={canOpenInEditor(columnTypes[columns[cellMenu.col].name] ?? columns[cellMenu.col].typeName) ? () => setEditorCell({ row: cellMenu.row, col: cellMenu.col }) : undefined}
           onSetNull={() => editCell(cellMenu.row, cellMenu.col, null)}
           onHideColumn={shownIdx.length > 1 ? () => setHidden([...hidden, columns[cellMenu.col].name]) : undefined}
           onDeleteRow={() => deleteRows([cellMenu.row])}
           onClose={() => setCellMenu(null)}
         />
       )}
+
+      {editorCell && columns[editorCell.col] && (() => {
+        const value = getValue(editorCell.row, editorCell.col);
+        return (
+          <ValueEditor
+            name={columns[editorCell.col].name}
+            type={columnTypes[columns[editorCell.col].name] ?? columns[editorCell.col].typeName}
+            value={value === null || isSqlExpr(value) ? '' : String(value)}
+            readOnly={!editable || getRowState(editorCell.row) === 'deleted'}
+            onApply={(text) => editCell(editorCell.row, editorCell.col, text)}
+            onClose={() => setEditorCell(null)}
+          />
+        );
+      })()}
 
       {headerMenu && (
         <HeaderMenu

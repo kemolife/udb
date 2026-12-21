@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isTextLike, nowKeyword, prettyJson, specialCell, specialOf, specialValues, valueOptions, type FieldInfo } from './fieldValues';
+import { canOpenInEditor, editorMode, isBinaryType, isTextLike, nowKeyword, prettyJson, specialCell, specialOf, specialValues, valueOptions, type FieldInfo } from './fieldValues';
 
 const field = (type: string, extra: Partial<FieldInfo> = {}): FieldInfo => ({ type, nullable: true, primaryKey: false, autoIncrement: false, defaultValue: null, ...extra });
 const kinds = (opts: { kind: string }[]) => opts.map((o) => o.kind);
@@ -66,5 +66,25 @@ describe('NULL / DEFAULT in a value menu', () => {
     expect(specialOf('no')).toBeNull();
     expect(specialCell('null')).toBeNull();
     expect(specialCell('default')).toEqual({ $expr: 'DEFAULT' });
+  });
+});
+
+describe('value editor', () => {
+  it('isBinaryType: blobs, binary, bit and spatial types; not text', () => {
+    for (const t of ['blob', 'LONGBLOB', 'varbinary(16)', 'binary(16)', 'bit(1)', 'geometry', 'point', 'multipolygon']) expect(isBinaryType(t)).toBe(true);
+    for (const t of ['text', 'varchar(255)', 'json', 'bigint', 'enum(\'a\')']) expect(isBinaryType(t)).toBe(false);
+  });
+
+  it('canOpenInEditor: text and JSON; not ENUM, SET, binary or numbers', () => {
+    for (const t of ['text', 'LONGTEXT', 'varchar(255)', 'json', 'jsonb', '']) expect(canOpenInEditor(t)).toBe(true);
+    for (const t of ["enum('a','b')", "set('a','b')", 'blob', 'int', 'datetime']) expect(canOpenInEditor(t)).toBe(false);
+  });
+
+  it('editorMode: JSON columns, and text holding a JSON object or array', () => {
+    expect(editorMode('json', '')).toBe('json');
+    expect(editorMode('longtext', ' {"a": 1}')).toBe('json');
+    expect(editorMode('text', '[1, 2]')).toBe('json');
+    expect(editorMode('text', '42')).toBe('text');
+    expect(editorMode('varchar(255)', '{not json')).toBe('text');
   });
 });
