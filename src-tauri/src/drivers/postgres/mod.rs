@@ -24,6 +24,8 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// A client unused this long (wall-clock, sleep included) is pinged before use
 const STALE_AFTER: Duration = Duration::from_secs(30);
 const PING_TIMEOUT: Duration = Duration::from_secs(5);
+/// TCP keepalive probes start after this long without traffic (the OS default is 2 hours)
+const KEEPALIVE_IDLE: Duration = Duration::from_secs(60);
 /// Clients per database
 const POOL_SIZE: usize = 4;
 /// The idle clients of a database unused this long are closed
@@ -55,10 +57,18 @@ pub struct PostgresParams<'a> {
 }
 
 struct DbPool {
-    idle: Vec<Client>,
+    /// Idle clients with the wall-clock time each was released (`Instant` does not count time spent asleep
+    /// on macOS). A stack: the most recently released client is used first.
+    idle: Vec<(Client, SystemTime)>,
     permits: Arc<Semaphore>,
-    /// Wall-clock time of the last checkout. `Instant` does not count time spent asleep on macOS.
+    /// Wall-clock time of the last checkout of any client (closes the idle pools of other databases)
     last_used: SystemTime,
+}
+
+/// A client released at `released` is pinged before use at `now`: idle longer than `STALE_AFTER`, or an
+/// unknown idle time (the clock went back).
+fn needs_ping(released: SystemTime, now: SystemTime) -> bool {
+    now.duration_since(released).map_or(true, |idle| idle > STALE_AFTER)
 }
 
 pub struct PostgresSession {
@@ -128,7 +138,11 @@ impl PostgresSession {
             .user(p.user)
             .application_name("uDB")
             .connect_timeout(CONNECT_TIMEOUT)
+            // the OS notices a connection a NAT or firewall dropped while it sits idle in the pool
             .keepalives(true)
+            .keepalives_idle(KEEPALIVE_IDLE)
+            .keepalives_interval(Duration::from_secs(10))
+            .keepalives_retries(3)
             .ssl_mode(if p.tls == TlsMode::Off { SslMode::Disable } else { SslMode::Require });
         if let Some(pw) = p.password {
             config.password(pw);
@@ -179,12 +193,14 @@ impl PostgresSession {
         Ok(client)
     }
 
-    /// A client of `database`, at most `POOL_SIZE` at a time per database. After a pause (e.g. laptop sleep)
-    /// idle clients can be dead without anyone noticing: after `STALE_AFTER` of wall-clock time the client is
-    /// pinged first, and if that fails all idle clients of that database are dropped and a fresh one is made.
+    /// A client of `database`, at most `POOL_SIZE` at a time per database. After a pause (e.g. laptop sleep,
+    /// or a NAT that forgot the connection) idle clients can be dead without anyone noticing: a client idle
+    /// for more than `STALE_AFTER` of wall-clock time since its own release is pinged first. If the ping fails
+    /// it is dropped with the other stale idle clients (just as likely dead), and the next idle client or a
+    /// fresh connection is used.
     async fn checkout(&self, database: &str) -> AppResult<Pooled<'_>> {
         let now = SystemTime::now();
-        let (permits, stale) = {
+        let permits = {
             let mut pools = lock(&self.pools);
             pools.retain(|name, p| {
                 let idle_for = now.duration_since(p.last_used).unwrap_or_default();
@@ -205,38 +221,37 @@ impl PostgresSession {
                 p.idle.clear();
             }
             p.last_used = now;
-            (p.permits.clone(), idle_for > STALE_AFTER)
+            p.permits.clone()
         };
         let permit = permits.acquire_owned().await.map_err(|_| AppError::msg("The connection was closed"))?;
-        let reused = {
-            let mut pools = lock(&self.pools);
-            let mut found = None;
-            if let Some(p) = pools.get_mut(database) {
-                while let Some(c) = p.idle.pop() {
-                    if !c.is_closed() {
-                        found = Some(c);
-                        break;
+        let client = loop {
+            let next = {
+                let mut pools = lock(&self.pools);
+                let mut found = None;
+                if let Some(p) = pools.get_mut(database) {
+                    while let Some((c, released)) = p.idle.pop() {
+                        if !c.is_closed() {
+                            found = Some((c, released));
+                            break;
+                        }
                     }
                 }
+                found
+            };
+            let Some((c, released)) = next else { break self.connect_client(database).await? };
+            let now = SystemTime::now();
+            if !needs_ping(released, now) {
+                break c;
             }
-            found
-        };
-        let client = match reused {
-            Some(c) if stale => {
-                self.pings.fetch_add(1, Ordering::SeqCst);
-                if matches!(tokio::time::timeout(PING_TIMEOUT, c.simple_query("")).await, Ok(Ok(_))) {
-                    c
-                } else {
-                    drop(c);
-                    // its idle siblings are just as dead
-                    if let Some(p) = lock(&self.pools).get_mut(database) {
-                        p.idle.clear();
-                    }
-                    self.connect_client(database).await?
-                }
+            self.pings.fetch_add(1, Ordering::SeqCst);
+            if matches!(tokio::time::timeout(PING_TIMEOUT, c.simple_query("")).await, Ok(Ok(_))) {
+                break c;
             }
-            Some(c) => c,
-            None => self.connect_client(database).await?,
+            drop(c);
+            // the other clients idle as long are just as likely dead: drop them instead of waiting for each ping
+            if let Some(p) = lock(&self.pools).get_mut(database) {
+                p.idle.retain(|(_, released)| !needs_ping(*released, now));
+            }
         };
         Ok(Pooled {
             client: Some(client),
@@ -254,9 +269,17 @@ impl PostgresSession {
     }
 
     #[cfg(test)]
+    fn pretend_released_at(&self, database: &str, index: usize, t: SystemTime) {
+        lock(&self.pools).get_mut(database).expect("pool").idle[index].1 = t;
+    }
+
+    #[cfg(test)]
     fn pretend_idle_since(&self, t: SystemTime) {
         for p in lock(&self.pools).values_mut() {
             p.last_used = t;
+            for (_, released) in &mut p.idle {
+                *released = t;
+            }
         }
     }
 
@@ -342,7 +365,7 @@ impl Drop for Pooled<'_> {
             return;
         }
         if let Some(p) = lock(&self.session.pools).get_mut(&self.database) {
-            p.idle.push(c);
+            p.idle.push((c, SystemTime::now()));
         }
     }
 }
@@ -447,6 +470,34 @@ mod tests {
             .expect("must reconnect instead of failing");
         assert_eq!(res[0].rows[0][0], 2);
         assert_eq!(s.pings.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn a_client_idle_longer_than_stale_after_needs_a_ping() {
+        let now = SystemTime::now();
+        assert!(!needs_ping(now, now));
+        assert!(!needs_ping(now - STALE_AFTER + Duration::from_secs(1), now));
+        assert!(needs_ping(now - STALE_AFTER - Duration::from_secs(1), now));
+        assert!(needs_ping(now - Duration::from_secs(3 * 3600), now));
+        // the clock went back: unknown idle time, so ping to be safe
+        assert!(needs_ping(now + Duration::from_secs(60), now));
+    }
+
+    #[tokio::test]
+    async fn an_old_idle_client_is_pinged_even_when_the_pool_was_used_recently() {
+        let Some(s) = session(false).await else { return };
+        // two idle clients: the bottom one was released long ago, the top one just now
+        let (a, b) = (s.checkout("shop").await.unwrap(), s.checkout("shop").await.unwrap());
+        a.release();
+        b.release();
+        assert_eq!(s.idle_clients("shop"), 2);
+        s.pretend_released_at("shop", 0, SystemTime::now() - Duration::from_secs(3600));
+        let top = s.checkout("shop").await.unwrap();
+        assert_eq!(s.pings.load(Ordering::SeqCst), 0, "the top client was used just now");
+        let bottom = s.checkout("shop").await.unwrap();
+        assert_eq!(s.pings.load(Ordering::SeqCst), 1, "the client idle for an hour must be pinged");
+        assert_eq!(bottom.query_one("SELECT 1", &[]).await.unwrap().get::<_, i32>(0), 1);
+        drop((top, bottom));
     }
 
     #[tokio::test]
