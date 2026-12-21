@@ -56,6 +56,9 @@ export const api = {
   listConnections: () => call<ConnectionConfig[]>('list_connections'),
   saveConnection: (input: ConnectionInput) => call<ConnectionConfig>('save_connection', { ...input }),
   deleteConnection: (id: string) => call<boolean>('delete_connection', { id }),
+  /** projects (connection groups) the user made, empty ones included; saved next to the connections */
+  listProjects: () => call<string[]>('list_projects'),
+  saveProjects: (names: string[]) => call<string[]>('save_projects', { names }),
   testConnection: (input: ConnectionInput) => call<ServerInfo>('test_connection', { ...input }),
   /** databases on the server of a connection form (system schemas left out); the saved password is used when none is typed */
   listDatabasesFor: (input: ConnectionInput) => call<string[]>('list_databases_for', { ...input }),

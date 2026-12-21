@@ -1,4 +1,5 @@
 import { useEffect } from 'react';
+import { isTauri } from './lib/api';
 import { applyThemeAttribute, useApp } from './store/app';
 import { closeLeftoverChats } from './store/chat';
 import { ConnectionScope } from './store/workspace';
@@ -29,6 +30,28 @@ export default function App() {
   // after a reload the old page's chats would keep their Claude Code processes running
   useEffect(() => {
     void closeLeftoverChats();
+  }, []);
+
+  // Closing the window with databases open closes them and shows the start screen (like TablePlus);
+  // closing it from the start screen quits, so no connection is ever left open in a hidden window.
+  useEffect(() => {
+    if (!isTauri) return;
+    let unlisten: (() => void) | undefined;
+    let gone = false;
+    void import('@tauri-apps/api/window').then(({ getCurrentWindow }) =>
+      getCurrentWindow()
+        .onCloseRequested(async (e) => {
+          const s = useApp.getState();
+          if (!s.openOrder.length) return;
+          e.preventDefault();
+          await s.disconnectAll();
+        })
+        .then((fn) => (gone ? fn() : (unlisten = fn))),
+    );
+    return () => {
+      gone = true;
+      unlisten?.();
+    };
   }, []);
 
   // ⌘1…⌘9 switch connections; Esc closes the connection list

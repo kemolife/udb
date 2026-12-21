@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const confirmAnswer = { value: true };
+const savedProjectsFile = { value: [] as string[] };
 vi.mock('../lib/api', () => ({
   isTauri: false,
   api: {
@@ -14,11 +15,16 @@ vi.mock('../lib/api', () => ({
     listObjects: vi.fn(async () => [{ name: 'orders', kind: 'table', rowEstimate: 1 }]),
     listSchemas: vi.fn(async () => [] as string[]),
     setActiveSchema: vi.fn(async () => true),
+    // projects.json, kept in memory
+    listProjects: vi.fn(async () => [...savedProjectsFile.value]),
+    saveProjects: vi.fn(async (names: string[]) => (savedProjectsFile.value = [...names])),
   },
   confirmDialog: vi.fn(async () => confirmAnswer.value),
 }));
 
-import { api } from '../lib/api';
+import { api, confirmDialog } from '../lib/api';
+import type { ConnectionConfig } from '../lib/types';
+import { COLOR_STYLES } from '../lib/colorStyles';
 import { activeWorkspace, needsReconnect, queryTabUnlocked, useApp, type QueryTab } from './app';
 
 const conn = (id: string, engine: 'mysql' | 'sqlite' | 'postgres' = 'mysql', environment: 'dev' | 'prod' = 'dev') => ({ id, name: id, engine, environment });
@@ -80,6 +86,51 @@ describe('workspaces', () => {
     confirmAnswer.value = false;
     await useApp.getState().disconnect('a');
     expect(useApp.getState().openOrder).toEqual(['a']);
+  });
+
+  it('disconnectAll closes every connection and returns to the start screen', async () => {
+    await useApp.getState().connect('a');
+    await useApp.getState().connect('b');
+    useApp.getState().showLauncher(true);
+    vi.mocked(api.disconnect).mockClear();
+    await useApp.getState().disconnectAll();
+    const s = useApp.getState();
+    expect(s.openOrder).toEqual([]);
+    expect(s.workspaces).toEqual({});
+    expect(s.activeConnectionId).toBeNull();
+    expect(s.launcherOpen).toBe(false);
+    expect(api.disconnect).toHaveBeenCalledWith('a');
+    expect(api.disconnect).toHaveBeenCalledWith('b');
+  });
+
+  it('disconnectAll asks once about unsaved edits and keeps everything open on cancel', async () => {
+    await useApp.getState().connect('a');
+    await useApp.getState().connect('b');
+    useApp.getState().openTable('a', 'orders');
+    useApp.getState().setDirty('a', useApp.getState().workspaces.a.tabs[0].id, 1);
+    vi.mocked(api.disconnect).mockClear();
+    vi.mocked(confirmDialog).mockClear();
+    confirmAnswer.value = false;
+    await useApp.getState().disconnectAll();
+    expect(confirmDialog).toHaveBeenCalledTimes(1);
+    expect(useApp.getState().openOrder).toEqual(['a', 'b']);
+    expect(api.disconnect).not.toHaveBeenCalled();
+  });
+
+  it('disconnectAll leaves open a connection opened while it was asking', async () => {
+    await useApp.getState().connect('a');
+    useApp.getState().openTable('a', 'orders');
+    useApp.getState().setDirty('a', useApp.getState().workspaces.a.tabs[0].id, 1);
+    let answer: (yes: boolean) => void = () => undefined;
+    vi.mocked(confirmDialog).mockImplementationOnce(() => new Promise((r) => (answer = r)));
+    const closing = useApp.getState().disconnectAll();
+    await useApp.getState().connect('b');
+    answer(true);
+    await closing;
+    const s = useApp.getState();
+    expect(s.openOrder).toEqual(['b']);
+    expect(s.activeConnectionId).toBe('b');
+    expect(Object.keys(s.workspaces)).toEqual(['b']);
   });
 
   it('a double-click connects once and switching closes the palette', async () => {
@@ -301,6 +352,93 @@ describe('color style', () => {
     useApp.getState().setColorStyle('blue');
     expect(document.documentElement.hasAttribute('data-style')).toBe(false);
     expect(useApp.getState().colorStyle).toBe('blue');
+  });
+
+  it('switches to every style in the list and back', () => {
+    for (const { value } of COLOR_STYLES.filter((s) => s.value !== 'blue')) {
+      useApp.getState().setColorStyle(value);
+      expect(document.documentElement.getAttribute('data-style')).toBe(value);
+      expect(localStorage.getItem('rowline.style')).toBe(value);
+    }
+    useApp.getState().setColorStyle('blue');
+    expect(document.documentElement.hasAttribute('data-style')).toBe(false);
+  });
+});
+
+describe('saved projects', () => {
+  /** connections in the "file": a typed project "Shop" with one connection */
+  const files = (connections: ConnectionConfig[]) => vi.mocked(api.listConnections).mockImplementation(async () => connections.map((c) => ({ ...c })));
+
+  beforeEach(async () => {
+    localStorage.clear();
+    savedProjectsFile.value = [];
+    confirmAnswer.value = true;
+    vi.mocked(confirmDialog).mockClear();
+    vi.mocked(api.saveConnection).mockImplementation(async (c) => c as never);
+    files([{ ...conn('a'), group: 'Shop' }]);
+    await useApp.getState().loadConnections();
+  });
+
+  it('saves the projects of the connections next to them', () => {
+    expect(useApp.getState().savedProjects).toEqual(['Shop']);
+    expect(savedProjectsFile.value).toEqual(['Shop']);
+  });
+
+  it('moves projects of an earlier build out of localStorage once', async () => {
+    localStorage.setItem('rowline.projects', JSON.stringify(['Sollit', 'shop']));
+    await useApp.getState().loadConnections();
+    expect(savedProjectsFile.value).toEqual(['Shop', 'Sollit']);
+    expect(localStorage.getItem('rowline.projects')).toBeNull();
+  });
+
+  it('creates an empty one; a taken name (any case) is refused', async () => {
+    expect(await useApp.getState().createProject(' Sollit ')).toBe('done');
+    expect(await useApp.getState().createProject('sollit')).toBe('taken');
+    expect(await useApp.getState().createProject('SHOP')).toBe('taken');
+    expect(savedProjectsFile.value).toEqual(['Shop', 'Sollit']);
+  });
+
+  it('with connections ticked, a taken name asks to move them there', async () => {
+    files([{ ...conn('a'), group: 'Shop' }, conn('b')]);
+    await useApp.getState().loadConnections();
+    confirmAnswer.value = false;
+    expect(await useApp.getState().createProject('shop', ['b'])).toBe('cancelled');
+    expect(api.saveConnection).not.toHaveBeenCalledWith(expect.objectContaining({ id: 'b' }));
+    confirmAnswer.value = true;
+    expect(await useApp.getState().createProject('shop', ['b'])).toBe('done');
+    expect(api.saveConnection).toHaveBeenCalledWith(expect.objectContaining({ id: 'b', group: 'Shop' }));
+  });
+
+  it('renames a project and moves its connections in one step', async () => {
+    await useApp.getState().renameProject('Shop', 'Store');
+    expect(api.saveConnection).toHaveBeenCalledWith(expect.objectContaining({ id: 'a', group: 'Store' }));
+    expect(savedProjectsFile.value).toEqual(['Store']);
+  });
+
+  it('keeps the old name when a connection cannot be moved', async () => {
+    vi.mocked(api.saveConnection).mockRejectedValueOnce(new Error('disk full'));
+    await useApp.getState().renameProject('Shop', 'Store');
+    expect(savedProjectsFile.value).toEqual(['Shop']);
+  });
+
+  it('asks before renaming onto a taken name, empty project or not', async () => {
+    await useApp.getState().createProject('Sollit');
+    confirmAnswer.value = false;
+    await useApp.getState().renameProject('Sollit', 'shop');
+    expect(confirmDialog).toHaveBeenCalledTimes(1);
+    expect(savedProjectsFile.value).toEqual(['Shop', 'Sollit']);
+    confirmAnswer.value = true;
+    await useApp.getState().renameProject('Shop', 'sollit');
+    expect(api.saveConnection).toHaveBeenCalledWith(expect.objectContaining({ id: 'a', group: 'Sollit' }));
+    expect(savedProjectsFile.value).toEqual(['Sollit']);
+  });
+
+  it('keeps a project after its last connection is gone, until it is deleted', async () => {
+    files([]);
+    await useApp.getState().loadConnections();
+    expect(useApp.getState().savedProjects).toEqual(['Shop']);
+    await useApp.getState().deleteProject('shop');
+    expect(savedProjectsFile.value).toEqual([]);
   });
 });
 

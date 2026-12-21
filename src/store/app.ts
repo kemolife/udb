@@ -3,12 +3,13 @@ import { api, confirmDialog } from '../lib/api';
 import type { FilterRule } from '../lib/filters';
 import { useMemo } from 'react';
 import { isServer, pickSchema, scopeKey } from '../lib/engine';
-import { effectiveProjects, insertGrouped, type ProjectInfo } from '../lib/projects';
+import { addKnownProjects, allProjectNames, effectiveProjects, insertGrouped, sameProject, uniqueProjects, type ProjectInfo } from '../lib/projects';
+import { isColorStyle, type ColorStyle } from '../lib/colorStyles';
 import type { ConnectionConfig, ConnectionInput, DbObject, ObjectKind, ServerInfo, SortSpec } from '../lib/types';
 
 export type ThemeMode = 'system' | 'light' | 'dark';
 /** color style, independent of light/dark: blue (default) or warm (beige and terracotta) */
-export type ColorStyle = 'blue' | 'warm';
+export type { ColorStyle } from '../lib/colorStyles';
 
 export interface TableTab {
   id: string;
@@ -145,6 +146,8 @@ export interface AppState {
   switchTo: (id: string) => void;
   showLauncher: (open: boolean) => void;
   disconnect: (id: string) => Promise<void>;
+  /** Closes every open connection, asking once if any has unsaved changes (cancel keeps them all open). */
+  disconnectAll: () => Promise<void>;
   /** Disconnects first when open; false when the user kept it open (unsaved changes). Throws on backend errors. */
   deleteConnection: (id: string) => Promise<boolean>;
   selectDatabase: (cid: string, db: string) => Promise<void>;
@@ -164,6 +167,16 @@ export interface AppState {
   lastUsed: Record<string, number>;
   /** puts connections into a project (null: no project); saves each connection */
   setProject: (ids: string[], project: string | null) => Promise<void>;
+  /** the projects the user made (remembered on this Mac): one stays, empty, when its last connection goes */
+  savedProjects: string[];
+  /**
+   * Makes a project, with these connections in it. A taken name: with connections, asks to move them into
+   * that project ('done' or 'cancelled'); without, 'taken'.
+   */
+  createProject: (name: string, ids?: string[]) => Promise<'done' | 'taken' | 'cancelled'>;
+  /** Renames a project and moves its connections, in one step; onto a taken name it asks to merge. */
+  renameProject: (from: string, to: string) => Promise<void>;
+  deleteProject: (name: string) => Promise<void>;
   /** `database`: run in this database instead of the selected one (Claude "Open in grid") */
   openQuery: (cid: string, sql?: string, opts?: QueryOpenOptions) => void;
   updateTab: (cid: string, tabId: string, patch: Partial<TableTab> | Partial<QueryTab> | Partial<DiagramTab>) => void;
@@ -191,7 +204,8 @@ const newTabId = () => `tab-${++tabId}`;
 
 const readColorStyle = (): ColorStyle => {
   try {
-    return localStorage.getItem('rowline.style') === 'warm' ? 'warm' : 'blue';
+    const saved = localStorage.getItem('rowline.style');
+    return isColorStyle(saved) ? saved : 'blue';
   } catch {
     return 'blue';
   }
@@ -230,6 +244,9 @@ function writeJson(key: string, value: unknown) {
   }
 }
 
+/** Whether a connection has unsaved edits in any of its tabs */
+export const isDirty = (w: Workspace | undefined) => !!w && Object.values(w.dirtyTabs).some((n) => n > 0);
+
 /** Key of per-database sidebar lists (pinned, recent) and schema data; Postgres adds the schema (`id/shop/billing`) */
 export const tableKey = (cid: string, database: string | null, schema?: string | null) => `${cid}/${scopeKey(database, schema) ?? ''}`;
 
@@ -247,6 +264,27 @@ export const useApp = create<AppState>((set, get) => {
     return effectiveProjects(all).get(id)?.name ?? null;
   };
 
+  /** every project name: saved ones and those of the connections (typed or guessed) */
+  /** Saves the project list next to the connections; throws when it cannot. */
+  const saveProjects = async (savedProjects: string[]) => {
+    set({ savedProjects });
+    set({ savedProjects: await api.saveProjects(savedProjects) });
+  };
+  /** Puts connections into a project and saves them; throws on the first one that cannot be saved. */
+  const moveConnections = async (ids: string[], project: string | null) => {
+    const group = project?.trim() || null;
+    for (const id of ids) {
+      const c = get().connections.find((x) => x.id === id);
+      if (!c || (c.group ?? null) === group) continue;
+      const saved = await api.saveConnection({ ...c, group, password: undefined });
+      patchSession(id, () => ({ config: saved }));
+    }
+    await get().loadConnections();
+    for (const id of ids) if (get().workspaces[id]) set({ openOrder: insertGrouped(get().openOrder, id, (o) => projectOf(o)) });
+  };
+  /** the project of that name (any case), as it is spelled in the list */
+  const findProject = (name: string) => allProjectNames(get().savedProjects, get().connections).find((p) => sameProject(p, name));
+
   return {
     theme: readTheme(),
     colorStyle: readColorStyle(),
@@ -262,6 +300,7 @@ export const useApp = create<AppState>((set, get) => {
     pinned: readJson('rowline.pinned', {}),
     lastUsed: readJson('rowline.lastUsed', {}),
     recent: readJson('rowline.recent', {}),
+    savedProjects: [],
     editing: null,
     paletteOpen: false,
     toasts: [],
@@ -289,7 +328,14 @@ export const useApp = create<AppState>((set, get) => {
 
     loadConnections: async () => {
       try {
-        set({ connections: await api.listConnections() });
+        const [connections, stored] = await Promise.all([api.listConnections(), api.listProjects()]);
+        set({ connections, savedProjects: stored });
+        // remember every project typed on a connection, so it outlives its last connection; projects made
+        // by an earlier build lived in this Mac's localStorage: they move to the saved list once
+        const legacy = readJson<string[]>('rowline.projects', []);
+        const savedProjects = addKnownProjects([...stored, ...legacy], connections);
+        if (savedProjects.join('\n') !== stored.join('\n')) await saveProjects(savedProjects);
+        if (legacy.length) localStorage.removeItem('rowline.projects');
       } catch (e) {
         get().toast(`Could not load connections: ${(e as Error).message}`, 'error');
       }
@@ -393,8 +439,7 @@ export const useApp = create<AppState>((set, get) => {
     disconnect: async (id) => {
       const w = get().workspaces[id];
       if (!w) return;
-      const dirty = Object.values(w.dirtyTabs).some((n) => n > 0);
-      if (dirty && !(await confirmDialog(`"${w.session.config.name}" has unsaved changes. Disconnect anyway?`))) return;
+      if (isDirty(w) && !(await confirmDialog(`"${w.session.config.name}" has unsaved changes. Disconnect anyway?`))) return;
       try {
         await api.disconnect(id);
       } catch {
@@ -407,6 +452,22 @@ export const useApp = create<AppState>((set, get) => {
       let activeConnectionId = get().activeConnectionId;
       if (activeConnectionId === id) activeConnectionId = openOrder[Math.min(idx, openOrder.length - 1)] ?? null;
       set({ workspaces, openOrder, activeConnectionId, launcherOpen: get().launcherOpen && openOrder.length > 0 });
+    },
+
+    disconnectAll: async () => {
+      const { openOrder: checked, workspaces } = get();
+      const dirty = checked.filter((id) => isDirty(workspaces[id]));
+      if (dirty.length) {
+        const names = dirty.map((id) => `"${workspaces[id].session.config.name}"`).join(', ');
+        const what = dirty.length === 1 ? `${names} has unsaved changes` : `${names} have unsaved changes`;
+        if (!(await confirmDialog(`${what}. Disconnect anyway?`))) return;
+      }
+      // only the connections checked above: one opened while the question was showing stays open
+      const closing = checked.filter((id) => get().workspaces[id]);
+      await Promise.all(closing.map((id) => api.disconnect(id).catch(() => undefined)));
+      const workspacesLeft = Object.fromEntries(Object.entries(get().workspaces).filter(([id]) => !closing.includes(id)));
+      const openOrder = get().openOrder.filter((id) => !closing.includes(id));
+      set({ workspaces: workspacesLeft, openOrder, activeConnectionId: openOrder[0] ?? null, launcherOpen: false });
     },
 
     deleteConnection: async (id) => {
@@ -592,16 +653,54 @@ export const useApp = create<AppState>((set, get) => {
     },
 
     setProject: async (ids, project) => {
-      const group = project?.trim() || null;
       try {
-        for (const id of ids) {
-          const c = get().connections.find((x) => x.id === id);
-          if (!c || (c.group ?? null) === group) continue;
-          const saved = await api.saveConnection({ ...c, group, password: undefined });
-          patchSession(id, () => ({ config: saved }));
-        }
-        await get().loadConnections();
-        for (const id of ids) if (get().workspaces[id]) set({ openOrder: insertGrouped(get().openOrder, id, (o) => projectOf(o)) });
+        await moveConnections(ids, project);
+      } catch (e) {
+        get().toast((e as Error).message, 'error');
+      }
+    },
+
+    createProject: async (name, ids = []) => {
+      const n = name.trim();
+      if (!n) return 'cancelled';
+      const existing = findProject(n);
+      if (existing && !ids.length) return 'taken';
+      if (existing && !(await confirmDialog(`There is already a project called "${existing}". Move ${ids.length === 1 ? 'the connection' : `the ${ids.length} connections`} into it?`))) {
+        return 'cancelled';
+      }
+      try {
+        if (!existing) await saveProjects([...get().savedProjects, n]);
+        if (ids.length) await moveConnections(ids, existing ?? n);
+        return 'done';
+      } catch (e) {
+        get().toast((e as Error).message, 'error');
+        return 'cancelled';
+      }
+    },
+
+    renameProject: async (from, to) => {
+      const n = to.trim();
+      if (!n || n === from) return;
+      // the connections in it, guessed ones included: a rename makes their project typed
+      const ids = [...effectiveProjects(get().connections)].filter(([, p]) => sameProject(p.name, from)).map(([id]) => id);
+      const clash = allProjectNames(get().savedProjects, get().connections).find((p) => sameProject(p, n) && !sameProject(p, from));
+      if (clash) {
+        const moves = ids.length ? ` Its ${ids.length === 1 ? 'connection moves' : `${ids.length} connections move`} there.` : '';
+        if (!(await confirmDialog(`There is already a project called "${clash}". Merge "${from}" into it?${moves}`))) return;
+      }
+      const target = clash ?? n;
+      try {
+        // first the connections: if one cannot be saved, the list keeps the old name, which still has connections
+        if (ids.length) await moveConnections(ids, target);
+        await saveProjects(uniqueProjects(get().savedProjects.flatMap((p) => (sameProject(p, from) ? [target] : [p]))));
+      } catch (e) {
+        get().toast((e as Error).message, 'error');
+      }
+    },
+
+    deleteProject: async (name) => {
+      try {
+        await saveProjects(get().savedProjects.filter((p) => !sameProject(p, name)));
       } catch (e) {
         get().toast((e as Error).message, 'error');
       }
@@ -654,10 +753,10 @@ export function needsReconnect(a: ConnectionConfig, b: ConnectionConfig): boolea
 }
 
 /** Sets the light/dark colors on the page (CSS variables follow `data-theme`; "system" follows macOS). */
-/** data-style on <html>: 'warm' switches the CSS colors (see styles.css); blue needs no attribute */
+/** data-style on <html>: every style but blue switches the CSS colors (see styles.css); blue needs no attribute */
 export function applyColorStyle(style: ColorStyle) {
   if (typeof document === 'undefined') return;
-  if (style === 'warm') document.documentElement.setAttribute('data-style', 'warm');
+  if (style !== 'blue') document.documentElement.setAttribute('data-style', style);
   else document.documentElement.removeAttribute('data-style');
 }
 

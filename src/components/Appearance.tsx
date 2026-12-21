@@ -1,4 +1,5 @@
-import { Moon, Sun, SunMoon } from 'lucide-react';
+import { ChevronDown, Moon, Sun, SunMoon } from 'lucide-react';
+import { COLOR_STYLES, type ColorStyle } from '../lib/colorStyles';
 import { cx } from '../lib/ui';
 import { useApp } from '../store/app';
 
@@ -23,7 +24,7 @@ export function Segmented<T extends string>({ label, value, onChange, options, t
 }
 
 /**
- * Style (Blue / Warm) and appearance (Light / Dark / System). Every choice is visible and the current one
+ * Style (a list: Blue, Warm, Catppuccin, One Dark, …) and appearance (Light / Dark / System). Every choice is visible and the current one
  * is highlighted: a single button showed the current mode and read like "switch to". Used on the start
  * screen and in the "More actions" menu of a connection.
  */
@@ -32,17 +33,26 @@ export default function AppearanceSwitches({ stacked = false }: { stacked?: bool
   const setTheme = useApp((s) => s.setTheme);
   const colorStyle = useApp((s) => s.colorStyle);
   const setColorStyle = useApp((s) => s.setColorStyle);
+  // a list, not buttons: there are too many styles for one row; the dot shows the current one's color
   const style = (
-    <Segmented
-      label="Style"
-      value={colorStyle}
-      onChange={setColorStyle}
-      options={[
-        { value: 'blue', label: 'Blue', icon: <span className="h-2.5 w-2.5 rounded-full bg-[#3a6db5]" /> },
-        { value: 'warm', label: 'Warm', icon: <span className="h-2.5 w-2.5 rounded-full bg-[#c96442]" /> },
-      ]}
-      testId="style-switch"
-    />
+    <div className="relative flex items-center rounded-lg bg-surface-2 p-0.5">
+      <span className="pointer-events-none absolute left-2.5 h-2.5 w-2.5 rounded-full" style={{ background: COLOR_STYLES.find((s) => s.value === colorStyle)?.swatch }} />
+      <select
+        className="h-6 cursor-default appearance-none rounded-md bg-surface py-0 pl-6 pr-6 text-[12px] font-medium text-ink shadow-sm outline-none"
+        value={colorStyle}
+        onChange={(e) => setColorStyle(e.target.value as ColorStyle)}
+        aria-label="Style"
+        title="Style"
+        data-testid="style-switch"
+      >
+        {COLOR_STYLES.map((s) => (
+          <option key={s.value} value={s.value} title={s.hint}>
+            {s.label}
+          </option>
+        ))}
+      </select>
+      <ChevronDown size={12} className="pointer-events-none absolute right-2 text-ink-3" />
+    </div>
   );
   const mode = (
     <Segmented

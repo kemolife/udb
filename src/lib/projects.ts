@@ -88,8 +88,9 @@ export function effectiveProjects(connections: Guessable[]): Map<string, Project
   for (const c of connections) {
     const g = c.group?.trim();
     if (g) {
-      out.set(c.id, { name: g, auto: false });
+      // "Shop" and "shop " are one project, shown with the first spelling
       if (!explicit.has(g.toLowerCase())) explicit.set(g.toLowerCase(), g);
+      out.set(c.id, { name: explicit.get(g.toLowerCase())!, auto: false });
     }
   }
   const open = connections.filter((c) => !out.has(c.id));
@@ -120,6 +121,43 @@ export function effectiveProjects(connections: Guessable[]): Map<string, Project
     for (const c of list) out.set(c.id, { name, auto: true });
   }
   return out;
+}
+
+/** Two project names are the same project when they match ignoring case and surrounding spaces. */
+export const projectKey = (name: string) => name.trim().toLowerCase();
+export const sameProject = (a: string | null | undefined, b: string | null | undefined) => !!a?.trim() && !!b?.trim() && projectKey(a) === projectKey(b);
+
+/** Names once each (the first spelling wins), trimmed, empty ones left out; order kept */
+export function uniqueProjects(names: (string | null | undefined)[]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const n of names) {
+    const name = n?.trim();
+    if (!name || seen.has(projectKey(name))) continue;
+    seen.add(projectKey(name));
+    out.push(name);
+  }
+  return out;
+}
+
+/**
+ * The projects the user has made, kept apart from the connections: a project is otherwise only a name
+ * on its connections, and would vanish with its last connection. Adds the projects typed on connections.
+ */
+export function addKnownProjects(names: string[], connections: { group?: string | null }[]): string[] {
+  return uniqueProjects([...names, ...connections.map((c) => c.group)]);
+}
+
+/** Every project, A–Z: the saved ones and those of the connections (typed or guessed) */
+export function allProjectNames(saved: string[], connections: Guessable[]): string[] {
+  return uniqueProjects([...saved, ...[...effectiveProjects(connections).values()].map((p) => p.name)]).sort((a, b) => a.localeCompare(b));
+}
+
+/** Groups for the start screen: projects with connections and empty ones, A–Z; connections without a project last */
+export function withEmptyProjects<T>(groups: { group: string | null; items: T[] }[], empty: string[]): { group: string | null; items: T[] }[] {
+  const named = [...groups.filter((g) => g.group), ...empty.filter((n) => !groups.some((g) => sameProject(g.group, n))).map((group) => ({ group, items: [] as T[] }))];
+  named.sort((a, b) => a.group!.localeCompare(b.group!));
+  return [...named, ...groups.filter((g) => !g.group)];
 }
 
 /** "5 min ago", "2 h ago", "Yesterday", "3 days ago", "12 Oct" */
