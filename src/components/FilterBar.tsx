@@ -8,6 +8,7 @@ import { loadFilterUsage, rankColumns, rankOps, recordFilterUse, type FilterUsag
 import type { Engine, SortSpec } from '../lib/types';
 import { MOD, cx } from '../lib/ui';
 import { useDismiss, type DismissReason } from '../lib/useDismiss';
+import EnumMenu from './EnumMenu';
 import FilterInput, { type FilterInputHandle } from './FilterInput';
 
 export type FilterMode = 'chips' | 'sql';
@@ -232,10 +233,25 @@ function Grouped({ frequent, restItems, restLabel }: { frequent: readonly string
   );
 }
 
-function Floating({ x, y, onClose, children, width = 380 }: { x: number; y: number; onClose: (reason: DismissReason) => void; children: React.ReactNode; width?: number }) {
+function Floating({
+  x,
+  y,
+  onClose,
+  children,
+  width = 380,
+  dismissable = true,
+}: {
+  x: number;
+  y: number;
+  onClose: (reason: DismissReason) => void;
+  children: React.ReactNode;
+  width?: number;
+  /** false while a menu inside is open: that menu handles clicks outside, scrolling and Esc */
+  dismissable?: boolean;
+}) {
   const ref = useRef<HTMLDivElement>(null);
   // a form: stays open while you switch to another app (to copy a value)
-  useDismiss(ref, onClose, true, false);
+  useDismiss(ref, onClose, dismissable, false);
   return createPortal(
     <div
       ref={ref}
@@ -304,6 +320,11 @@ function RuleEditor({
     };
   }, [draft.column, columns, suggestValues]);
   const listId = `values-${draft.id}`;
+  // an ENUM / SET column compared by exact value: a menu of the type's values instead of a text field
+  const enumOptions = draft.column === RAW_SQL ? null : enumValues(columns.find((c) => c.name === draft.column)?.type ?? '');
+  const multiple = draft.op === 'IN' || draft.op === 'NOT IN';
+  const enumMenu = enumOptions !== null && (multiple || draft.op === '=' || draft.op === '<>');
+  const [menuOpen, setMenuOpen] = useState(false);
   const opRef = useRef<HTMLSelectElement>(null);
   const raw = draft.column === RAW_SQL;
   const needsValue = !raw && !NO_VALUE_OPS.includes(draft.op);
@@ -322,7 +343,7 @@ function RuleEditor({
   const valuePlaceholder = draft.op === 'IN' || draft.op === 'NOT IN' ? 'a, b, c' : draft.op === 'LIKE' || draft.op === 'NOT LIKE' ? '%abc%' : 'value';
 
   return (
-    <Floating x={x} y={y} onClose={onClose}>
+    <Floating x={x} y={y} onClose={onClose} dismissable={!menuOpen}>
       <div className="space-y-2" data-testid="rule-editor">
         <div className="flex gap-2">
           <ColumnPicker
@@ -351,7 +372,12 @@ function RuleEditor({
             aria-label="SQL condition"
           />
         ) : (
-          needsValue && (
+          needsValue &&
+          (enumMenu ? (
+            <div className="flex items-center gap-2" onKeyDown={onKey}>
+              <EnumMenu options={enumOptions} value={draft.value} onChange={(value) => set({ value })} multiple={multiple} onOpenChange={setMenuOpen} autoFocus={!!rule} ariaLabel="Value" />
+            </div>
+          ) : (
             <div className="flex items-center gap-2">
               <input
                 className="field field-mono h-8"
@@ -375,7 +401,7 @@ function RuleEditor({
                 </>
               )}
             </div>
-          )
+          ))
         )}
         <div className="flex items-center gap-2 pt-1">
           <label className="flex items-center gap-1.5 text-ink-2">

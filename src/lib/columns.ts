@@ -1,3 +1,4 @@
+import { enumValues } from './filters';
 import type { ColumnInfo, ResultColumn, TableStructure } from './types';
 
 /** How the grid shows a column: header badges, type hint and value style. */
@@ -12,6 +13,10 @@ export interface ColumnMeta {
   numeric: boolean;
   /** small integers 1–7 shown with a weekday name */
   weekday: boolean;
+  /** values of an ENUM / SET column (MySQL): edited with a menu instead of a text field */
+  enumValues: string[] | null;
+  /** SET: any number of the values, stored as `a,b` */
+  multiValue: boolean;
 }
 
 const NUMERIC = /int|decimal|numeric|float|double|real|year|serial/i;
@@ -25,6 +30,11 @@ export function shortType(dataType: string): string {
 
 export function isBooleanType(dataType: string): boolean {
   return /^(tinyint\(1\)|bool|boolean|bit\(1\))(\s|$)/i.test(dataType.trim());
+}
+
+/** MySQL SET('a','b'): a value holds any number of the listed values */
+export function isSetType(dataType: string): boolean {
+  return /^\s*set\s*\(/i.test(dataType);
 }
 
 const WEEKDAY_NAME = /(^|_)(day_of_week|weekday|dow)$/i;
@@ -48,6 +58,8 @@ export function columnMeta(columns: ResultColumn[], structure: TableStructure | 
       boolean,
       numeric,
       weekday: numeric && WEEKDAY_NAME.test(c.name),
+      enumValues: enumValues(type),
+      multiValue: isSetType(type),
     };
   });
 }
