@@ -1,4 +1,3 @@
-import { enumValues } from './filters';
 import type { ColumnInfo, ResultColumn, TableStructure } from './types';
 
 /** How the grid shows a column: header badges, type hint and value style. */
@@ -13,10 +12,8 @@ export interface ColumnMeta {
   numeric: boolean;
   /** small integers 1–7 shown with a weekday name */
   weekday: boolean;
-  /** values of an ENUM / SET column (MySQL): edited with a menu instead of a text field */
-  enumValues: string[] | null;
-  /** SET: any number of the values, stored as `a,b` */
-  multiValue: boolean;
+  /** ENUM / SET column (MySQL): its values are picked from a menu instead of typed */
+  enum: EnumChoices | null;
 }
 
 const NUMERIC = /int|decimal|numeric|float|double|real|year|serial/i;
@@ -32,9 +29,36 @@ export function isBooleanType(dataType: string): boolean {
   return /^(tinyint\(1\)|bool|boolean|bit\(1\))(\s|$)/i.test(dataType.trim());
 }
 
+/** Values of an ENUM / SET column type: `enum('new','it''s')` → ['new', "it's"]; null for other types */
+export function enumValues(dataType: string): string[] | null {
+  const m = /^\s*(?:enum|set)\s*\((.*)\)\s*$/is.exec(dataType);
+  if (!m) return null;
+  const out: string[] = [];
+  const re = /'((?:[^'\\]|''|\\.)*)'/g;
+  let hit: RegExpExecArray | null;
+  while ((hit = re.exec(m[1]))) out.push(hit[1].replace(/''/g, "'").replace(/\\(.)/g, '$1'));
+  return out;
+}
+
 /** MySQL SET('a','b'): a value holds any number of the listed values */
 export function isSetType(dataType: string): boolean {
   return /^\s*set\s*\(/i.test(dataType);
+}
+
+/** What a value menu offers for a column type */
+export interface EnumChoices {
+  values: string[];
+  /** SET: any number of the values, stored as `a,b` */
+  multiple: boolean;
+}
+
+/**
+ * The one place that decides whether a column's value is picked from a menu (grid, row panel, filters).
+ * Postgres enums can join here once the structure reports their values.
+ */
+export function enumChoices(dataType: string): EnumChoices | null {
+  const values = enumValues(dataType);
+  return values ? { values, multiple: isSetType(dataType) } : null;
 }
 
 const WEEKDAY_NAME = /(^|_)(day_of_week|weekday|dow)$/i;
@@ -58,8 +82,7 @@ export function columnMeta(columns: ResultColumn[], structure: TableStructure | 
       boolean,
       numeric,
       weekday: numeric && WEEKDAY_NAME.test(c.name),
-      enumValues: enumValues(type),
-      multiValue: isSetType(type),
+      enum: enumChoices(type),
     };
   });
 }

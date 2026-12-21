@@ -40,9 +40,9 @@ describe('column display', () => {
       ddl: null,
     };
     const meta = columnMeta(structure.columns.map((c) => ({ name: c.name, typeName: 'x' })), structure);
-    expect(meta[0]).toMatchObject({ typeHint: 'enum', enumValues: ['no', 'yes'], multiValue: false });
-    expect(meta[1]).toMatchObject({ enumValues: ['a', 'b', 'c'], multiValue: true });
-    expect(meta[2]).toMatchObject({ enumValues: null, multiValue: false });
+    expect(meta[0]).toMatchObject({ typeHint: 'enum', enum: { values: ['no', 'yes'], multiple: false } });
+    expect(meta[1]).toMatchObject({ enum: { values: ['a', 'b', 'c'], multiple: true } });
+    expect(meta[2].enum).toBeNull();
   });
 
   it('names weekdays and reads booleans', () => {

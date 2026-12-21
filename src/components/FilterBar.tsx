@@ -2,7 +2,8 @@ import { ArrowDown, ArrowUp, Code2, Filter, Plus, X } from 'lucide-react';
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { FilterColumn } from '../lib/filterComplete';
-import { FILTER_OPS, NO_VALUE_OPS, RAW_SQL, enumValues, newRule, quoteIdent, ruleLabel, type FilterOp, type FilterRule } from '../lib/filters';
+import { enumChoices } from '../lib/columns';
+import { FILTER_OPS, NO_VALUE_OPS, RAW_SQL, newRule, quoteIdent, ruleLabel, type FilterOp, type FilterRule } from '../lib/filters';
 import ColumnPicker from './ColumnPicker';
 import { loadFilterUsage, rankColumns, rankOps, recordFilterUse, type FilterUsage } from '../lib/filterUsage';
 import type { Engine, SortSpec } from '../lib/types';
@@ -233,25 +234,10 @@ function Grouped({ frequent, restItems, restLabel }: { frequent: readonly string
   );
 }
 
-function Floating({
-  x,
-  y,
-  onClose,
-  children,
-  width = 380,
-  dismissable = true,
-}: {
-  x: number;
-  y: number;
-  onClose: (reason: DismissReason) => void;
-  children: React.ReactNode;
-  width?: number;
-  /** false while a menu inside is open: that menu handles clicks outside, scrolling and Esc */
-  dismissable?: boolean;
-}) {
+function Floating({ x, y, onClose, children, width = 380 }: { x: number; y: number; onClose: (reason: DismissReason) => void; children: React.ReactNode; width?: number }) {
   const ref = useRef<HTMLDivElement>(null);
   // a form: stays open while you switch to another app (to copy a value)
-  useDismiss(ref, onClose, dismissable, false);
+  useDismiss(ref, onClose, true, false);
   return createPortal(
     <div
       ref={ref}
@@ -306,7 +292,7 @@ function RuleEditor({
   useEffect(() => {
     setSuggestions([]);
     if (draft.column === RAW_SQL) return;
-    const fromType = enumValues(columns.find((c) => c.name === draft.column)?.type ?? '');
+    const fromType = enumChoices(columns.find((c) => c.name === draft.column)?.type ?? '')?.values;
     if (fromType) {
       setSuggestions(fromType);
       return;
@@ -321,10 +307,9 @@ function RuleEditor({
   }, [draft.column, columns, suggestValues]);
   const listId = `values-${draft.id}`;
   // an ENUM / SET column compared by exact value: a menu of the type's values instead of a text field
-  const enumOptions = draft.column === RAW_SQL ? null : enumValues(columns.find((c) => c.name === draft.column)?.type ?? '');
+  const enumOptions = draft.column === RAW_SQL ? null : (enumChoices(columns.find((c) => c.name === draft.column)?.type ?? '')?.values ?? null);
   const multiple = draft.op === 'IN' || draft.op === 'NOT IN';
   const enumMenu = enumOptions !== null && (multiple || draft.op === '=' || draft.op === '<>');
-  const [menuOpen, setMenuOpen] = useState(false);
   const opRef = useRef<HTMLSelectElement>(null);
   const raw = draft.column === RAW_SQL;
   const needsValue = !raw && !NO_VALUE_OPS.includes(draft.op);
@@ -343,7 +328,7 @@ function RuleEditor({
   const valuePlaceholder = draft.op === 'IN' || draft.op === 'NOT IN' ? 'a, b, c' : draft.op === 'LIKE' || draft.op === 'NOT LIKE' ? '%abc%' : 'value';
 
   return (
-    <Floating x={x} y={y} onClose={onClose} dismissable={!menuOpen}>
+    <Floating x={x} y={y} onClose={onClose}>
       <div className="space-y-2" data-testid="rule-editor">
         <div className="flex gap-2">
           <ColumnPicker
@@ -375,7 +360,7 @@ function RuleEditor({
           needsValue &&
           (enumMenu ? (
             <div className="flex items-center gap-2" onKeyDown={onKey}>
-              <EnumMenu options={enumOptions} value={draft.value} onChange={(value) => set({ value })} multiple={multiple} onOpenChange={setMenuOpen} autoFocus={!!rule} ariaLabel="Value" />
+              <EnumMenu options={enumOptions} value={draft.value} onChange={(value) => set({ value })} multiple={multiple} autoFocus={!!rule} ariaLabel="Value" />
             </div>
           ) : (
             <div className="flex items-center gap-2">

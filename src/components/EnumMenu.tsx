@@ -1,28 +1,9 @@
 import { Check, ChevronDown } from 'lucide-react';
-import { useEffect, useRef, useState, type RefObject } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { BACKDROP_Z, CLICK_OUTSIDE_IGNORE, useDismiss, type DismissReason } from '../lib/useDismiss';
+import { LIST_SURFACE, useListNav } from '../lib/useListNav';
 import { cx } from '../lib/ui';
-
-/**
- * The click that closes the menu does nothing else, as with a native menu: the mousedown and click after the
- * pointerdown never reach the element under the pointer. Outlives the menu (it is gone by the time they fire).
- */
-function swallowRestOfClick() {
-  const stop = (e: Event) => {
-    e.preventDefault();
-    e.stopPropagation();
-    if (e.type === 'click') done();
-  };
-  const done = () => {
-    window.removeEventListener('mousedown', stop, true);
-    window.removeEventListener('click', stop, true);
-    clearTimeout(timer);
-  };
-  window.addEventListener('mousedown', stop, true);
-  window.addEventListener('click', stop, true);
-  // a drag or a press with no click: stop waiting
-  const timer = setTimeout(done, 1000);
-}
 
 /** `a, b` or `a,b` → ['a', 'b'] */
 export const splitValues = (v: string) =>
@@ -58,7 +39,7 @@ export function menuPosition(a: Anchor, count: number, view = { width: window.in
   return { left, width, bottom: view.height - a.top + 4, maxHeight: Math.min(MAX_H, above - 4) };
 }
 
-export type EnumCloseReason = 'pick' | 'escape' | 'outside' | 'tab' | 'blur';
+export type EnumCloseReason = 'pick' | 'tab' | DismissReason;
 
 interface ListProps {
   options: readonly string[];
@@ -67,79 +48,48 @@ interface ListProps {
   multiple?: boolean;
   onChoose: (value: string) => void;
   onClose: (reason: EnumCloseReason) => void;
-  /** counts as inside: a press there does not close the list (the button that opened it) */
-  inside?: RefObject<HTMLElement | null>;
   /** where it opens (window coordinates) */
   anchor: Anchor;
+  /** start on the first value with this prefix (a key typed on a grid cell) */
+  initialText?: string;
   ariaLabel: string;
 }
 
 /**
- * The open menu of ENUM values, like a native macOS popup menu: it takes the focus, nothing behind it scrolls,
- * and a click outside only closes it. Keys: arrows, Home and End move; typing jumps to a value; Enter or Space picks;
- * Esc and Tab close. No key reaches what is behind it.
+ * The open menu of ENUM values, like a native macOS popup menu. A modal popup (useDismiss): nothing behind it
+ * scrolls, a click outside only closes it, a window resize closes it. Keys: arrows, Home and End move; typing jumps
+ * to a value; Enter or Space picks; Esc and Tab close. No key reaches what is behind it.
  */
-export function EnumList({ options, chosen, multiple = false, onChoose, onClose, inside, anchor, ariaLabel }: ListProps) {
-  // start on the chosen value
-  const [cursor, setCursor] = useState(() => Math.max(0, options.findIndex((o) => chosen.includes(o))));
-  const list = useRef<HTMLDivElement>(null);
-  const typed = useRef({ text: '', at: 0 });
-  const close = useRef(onClose);
-  close.current = onClose;
+export function EnumList({ options, chosen, multiple = false, onChoose, onClose, anchor, initialText, ariaLabel }: ListProps) {
+  const startAt = () => {
+    const typed = initialText?.toLowerCase();
+    const i = typed ? options.findIndex((o) => o.toLowerCase().startsWith(typed)) : options.findIndex((o) => chosen.includes(o));
+    return Math.max(0, i);
+  };
+  const nav = useListNav(options.length, true, startAt());
+  const typed = useRef({ text: initialText?.toLowerCase() ?? '', at: Date.now() });
+  useDismiss(nav.listRef, onClose, true, true, true);
 
-  useEffect(() => list.current?.focus(), []);
-  useEffect(() => {
-    list.current?.querySelector(`[data-index="${cursor}"]`)?.scrollIntoView({ block: 'nearest' });
-  }, [cursor]);
-
-  // nothing outside the list scrolls; a press outside closes it and goes nowhere else
-  useEffect(() => {
-    const inList = (e: Event) => !!list.current?.contains(e.target as Node);
-    const noScroll = (e: Event) => {
-      if (inList(e)) return;
-      e.preventDefault();
-      e.stopPropagation();
-    };
-    const outside = (e: Event) => {
-      if (inList(e) || inside?.current?.contains(e.target as Node)) return;
-      e.preventDefault();
-      e.stopPropagation();
-      swallowRestOfClick();
-      close.current('outside');
-    };
-    const blur = () => close.current('blur');
-    window.addEventListener('wheel', noScroll, { capture: true, passive: false });
-    window.addEventListener('touchmove', noScroll, { capture: true, passive: false });
-    window.addEventListener('pointerdown', outside, true);
-    window.addEventListener('blur', blur);
-    return () => {
-      window.removeEventListener('wheel', noScroll, { capture: true });
-      window.removeEventListener('touchmove', noScroll, { capture: true });
-      window.removeEventListener('pointerdown', outside, true);
-      window.removeEventListener('blur', blur);
-    };
-  }, [inside]);
+  useEffect(() => nav.listRef.current?.focus(), [nav.listRef]);
 
   const choose = (o: string) => {
     onChoose(o);
     if (!multiple) onClose('pick');
   };
   const onKey = (e: React.KeyboardEvent) => {
-    // no key reaches the form (Enter = Apply), the popover (Esc) or the grid behind
+    // no key reaches the form (Enter = Apply) or the grid behind
     e.stopPropagation();
-    e.nativeEvent.stopImmediatePropagation();
     if (e.key === 'Tab') {
       onClose('tab');
       return; // let the focus move on
     }
     e.preventDefault();
-    const last = options.length - 1;
-    if (e.key === 'ArrowDown') setCursor((c) => Math.min(last, c + 1));
-    else if (e.key === 'ArrowUp') setCursor((c) => Math.max(0, c - 1));
-    else if (e.key === 'Home' || e.key === 'PageUp') setCursor(0);
-    else if (e.key === 'End' || e.key === 'PageDown') setCursor(last);
+    if (e.key === 'ArrowDown') nav.step(1);
+    else if (e.key === 'ArrowUp') nav.step(-1);
+    else if (e.key === 'Home' || e.key === 'PageUp') nav.first();
+    else if (e.key === 'End' || e.key === 'PageDown') nav.last();
     else if (e.key === 'Enter' || e.key === ' ') {
-      const o = options[cursor];
+      const o = options[nav.cursor];
       if (o !== undefined) choose(o);
       else onClose('pick');
     } else if (e.key === 'Escape') onClose('escape');
@@ -149,33 +99,27 @@ export function EnumList({ options, chosen, multiple = false, onChoose, onClose,
       const text = (now - typed.current.at < 1000 ? typed.current.text : '') + e.key.toLowerCase();
       typed.current = { text, at: now };
       const hit = options.findIndex((o) => o.toLowerCase().startsWith(text));
-      if (hit >= 0) setCursor(hit);
+      if (hit >= 0) nav.setCursor(hit);
     }
   };
 
   return createPortal(
     <div
-      ref={list}
+      ref={nav.listRef}
+      id={nav.listId}
       tabIndex={-1}
-      className="fade-in fixed z-[60] overflow-y-auto overscroll-contain rounded-lg border border-line-strong bg-surface-2 p-1 text-[12.5px] shadow-[var(--shadow)] outline-none"
-      style={menuPosition(anchor, options.length)}
+      className={cx('fade-in fixed text-[12.5px] outline-none', LIST_SURFACE, CLICK_OUTSIDE_IGNORE)}
+      style={{ ...menuPosition(anchor, options.length), zIndex: BACKDROP_Z + 1 }}
       role="listbox"
       aria-multiselectable={multiple || undefined}
+      aria-activedescendant={nav.activeId}
       aria-label={ariaLabel}
       onKeyDown={onKey}
       data-testid="enum-list"
     >
       {options.length === 0 && <div className="px-2 py-1.5 text-ink-3">The type has no values</div>}
       {options.map((o, i) => (
-        <div
-          key={o}
-          data-index={i}
-          role="option"
-          aria-selected={chosen.includes(o)}
-          className={cx('flex cursor-default items-center gap-1.5 rounded-md py-1 pl-1 pr-2', i === cursor ? 'bg-sel text-ink' : 'text-ink-2')}
-          onMouseEnter={() => setCursor(i)}
-          onClick={() => choose(o)}
-        >
+        <div key={o} {...nav.optionProps(i, chosen.includes(o))} className={nav.rowClass(i, 'gap-1.5 pl-1 pr-2')} onClick={() => choose(o)}>
           <Check size={13} className={cx('shrink-0', !chosen.includes(o) && 'invisible')} />
           <span className={cx('mono min-w-0 flex-1 truncate', o === '' && 'text-ink-3')}>{o === '' ? '(empty)' : o}</span>
         </div>
@@ -195,7 +139,6 @@ interface Props {
   multiple?: boolean;
   /** joins `multiple` values: ", " for a filter, "," for a SET value */
   separator?: string;
-  onOpenChange?: (open: boolean) => void;
   autoFocus?: boolean;
   placeholder?: string;
   /** a row panel field: no border until hovered, like the text fields next to it */
@@ -206,42 +149,38 @@ interface Props {
 /**
  * Value field of an ENUM / SET column: a popup button with the type's values, like the macOS popup menu TablePlus uses.
  * Space, the arrows or a click open it; Enter on the closed button is left to the form around it.
+ * A popover around it needs no wiring: the open list is the topmost popup, so only it reacts to clicks and keys.
  */
-export default function EnumMenu({ options, value, onChange, multiple = false, separator = ', ', onOpenChange, autoFocus, placeholder, compact, ariaLabel }: Props) {
+export default function EnumMenu({ options, value, onChange, multiple = false, separator = ', ', autoFocus, placeholder, compact, ariaLabel }: Props) {
   const [anchor, setAnchor] = useState<Anchor | null>(null);
-  const open = anchor !== null;
-  const root = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
 
   const chosen = multiple ? splitValues(value) : value === '' ? [] : [value];
 
-  const setOpen = (next: boolean) => {
+  const open = () => {
     const r = button.current?.getBoundingClientRect();
-    setAnchor(next && r ? { left: r.left, top: r.top, bottom: r.bottom, width: r.width } : null);
-    onOpenChange?.(next);
+    if (r) setAnchor({ left: r.left, top: r.top, bottom: r.bottom, width: r.width });
   };
   const close = (reason: EnumCloseReason) => {
-    setOpen(false);
+    setAnchor(null);
     if (reason !== 'tab' && reason !== 'blur') button.current?.focus();
   };
 
   useEffect(() => {
     if (autoFocus) button.current?.focus();
   }, [autoFocus]);
-  // the popover must not stay "open" in its parent after this field goes away
-  useEffect(() => () => onOpenChange?.(false), [onOpenChange]);
 
   const onButtonKey = (e: React.KeyboardEvent) => {
     if (e.key === ' ' || e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();
-      setOpen(true);
+      open();
     }
   };
 
   const label = chosen.join(separator);
 
   return (
-    <div ref={root} className="min-w-0 flex-1">
+    <div className="min-w-0 flex-1">
       <button
         ref={button}
         type="button"
@@ -249,12 +188,12 @@ export default function EnumMenu({ options, value, onChange, multiple = false, s
           compact
             ? 'mono flex h-7 w-full items-center gap-1.5 rounded-md border border-transparent px-2 text-left text-[12px] text-ink outline-none hover:border-line focus:border-sel-strong focus:bg-surface'
             : 'field flex h-8 w-full items-center gap-1.5 px-2 text-left',
-          open && 'border-sel-strong shadow-[0_0_0_3px_var(--sel)]',
+          anchor && 'border-sel-strong shadow-[0_0_0_3px_var(--sel)]',
         )}
-        onClick={() => (open ? close('pick') : setOpen(true))}
+        onClick={() => (anchor ? close('pick') : open())}
         onKeyDown={onButtonKey}
         aria-haspopup="listbox"
-        aria-expanded={open}
+        aria-expanded={!!anchor}
         aria-label={ariaLabel}
         data-testid="enum-menu"
       >
@@ -270,7 +209,6 @@ export default function EnumMenu({ options, value, onChange, multiple = false, s
           multiple={multiple}
           onChoose={(o) => onChange(multiple ? toggleValue(options, chosen, o).join(separator) : o)}
           onClose={close}
-          inside={root}
           anchor={anchor}
           ariaLabel={ariaLabel}
         />

@@ -20,14 +20,13 @@ function mount(props: Partial<React.ComponentProps<typeof EnumMenu>> = {}) {
   document.body.append(host, outside);
   const root = createRoot(host);
   const onChange = vi.fn();
-  const onOpenChange = vi.fn();
   // the form around the field (Enter = Apply)
   const formKeys = vi.fn();
   const render = (value: string) =>
     act(() =>
       root.render(
         <div onKeyDown={formKeys}>
-          <EnumMenu options={options} onChange={onChange} onOpenChange={onOpenChange} ariaLabel="Value" {...props} value={value} />
+          <EnumMenu options={options} onChange={onChange} ariaLabel="Value" {...props} value={value} />
         </div>,
       ),
     );
@@ -41,22 +40,34 @@ function mount(props: Partial<React.ComponentProps<typeof EnumMenu>> = {}) {
   // the open list is in a portal
   const list = () => document.querySelector<HTMLElement>('[role=listbox]');
   const option = (i: number) => document.querySelector<HTMLElement>(`[role=option][data-index="${i}"]`)!;
+  const backdrop = () => document.querySelector<HTMLElement>('[data-testid=popup-backdrop]');
   const key = (el: Element, k: string) => act(() => void el.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true })));
-  return { host, outside, button, list, option, key, onChange, onOpenChange, formKeys, render };
+  return { host, outside, button, list, option, backdrop, key, onChange, formKeys, render };
 }
 
 it('lists the values with a check on the chosen one; a click picks and closes', () => {
   const m = mount({ value: 'paid' });
   expect(m.button.textContent).toBe('paid');
   act(() => m.button.click());
-  expect(m.onOpenChange).toHaveBeenLastCalledWith(true);
+  expect(m.button.getAttribute('aria-expanded')).toBe('true');
   const opts = [...document.querySelectorAll('[role=option]')];
   expect(opts.map((o) => o.textContent)).toEqual(options);
   expect(opts.map((o) => o.getAttribute('aria-selected'))).toEqual(['false', 'true', 'false', 'false']);
   act(() => m.option(2).click());
   expect(m.onChange).toHaveBeenCalledWith('shipped');
   expect(m.list()).toBeNull();
-  expect(m.onOpenChange).toHaveBeenLastCalledWith(false);
+  expect(m.backdrop()).toBeNull();
+});
+
+it('aria: the cursor is the active descendant, aria-selected marks the chosen values', () => {
+  const m = mount({ value: 'paid' });
+  m.key(m.button, 'ArrowDown');
+  const list = m.list()!;
+  expect(list.getAttribute('aria-activedescendant')).toBe(m.option(1).id);
+  m.key(list, 'ArrowDown');
+  expect(list.getAttribute('aria-activedescendant')).toBe(m.option(2).id);
+  expect(m.option(2).getAttribute('aria-selected')).toBe('false');
+  expect(m.option(1).getAttribute('aria-selected')).toBe('true');
 });
 
 it('keyboard: arrow opens on the chosen value, type-ahead jumps, Enter picks without reaching the form', () => {
@@ -91,36 +102,44 @@ it('SET values join without a space', () => {
   expect(m.onChange).toHaveBeenLastCalledWith('new,paid');
 });
 
-it('while open nothing outside the list scrolls; the list itself does', () => {
+it('while open a backdrop covers the window: it does not scroll, the list itself does', () => {
   const m = mount();
   const wheel = (el: Element) => {
     const e = new WheelEvent('wheel', { deltaY: 100, bubbles: true, cancelable: true });
     el.dispatchEvent(e);
     return e;
   };
-  expect(wheel(m.outside).defaultPrevented).toBe(false);
+  expect(m.backdrop()).toBeNull();
   act(() => m.button.click());
-  expect(wheel(m.outside).defaultPrevented).toBe(true);
+  expect(wheel(m.backdrop()!).defaultPrevented).toBe(true);
   expect(wheel(m.option(0)).defaultPrevented).toBe(false);
+  // the grid's own editor ignores clicks on both
+  expect(m.backdrop()!.classList.contains('click-outside-ignore')).toBe(true);
+  expect(m.list()!.classList.contains('click-outside-ignore')).toBe(true);
   m.key(m.list()!, 'Escape');
-  expect(wheel(m.outside).defaultPrevented).toBe(false);
+  expect(m.backdrop()).toBeNull();
 });
 
-it('a click outside only closes the menu: the element under it gets no click', () => {
+it('a window resize closes it (its position would be stale)', () => {
   const m = mount();
-  const clicked = vi.fn();
-  m.outside.addEventListener('click', clicked);
   act(() => m.button.click());
-  act(() => {
-    m.outside.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true }));
-    m.outside.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
-    m.outside.click();
-  });
+  act(() => void window.dispatchEvent(new Event('resize')));
   expect(m.list()).toBeNull();
-  expect(clicked).not.toHaveBeenCalled();
-  // the next click goes through again
-  m.outside.click();
-  expect(clicked).toHaveBeenCalledTimes(1);
+});
+
+it('a click outside lands on the backdrop and only closes the menu', () => {
+  const m = mount({ value: 'paid' });
+  act(() => m.button.click());
+  const backdrop = m.backdrop()!;
+  const down = new MouseEvent('mousedown', { bubbles: true, cancelable: true });
+  act(() => void backdrop.dispatchEvent(down));
+  // the focus stays in the menu until the click
+  expect(down.defaultPrevented).toBe(true);
+  expect(m.list()).not.toBeNull();
+  act(() => backdrop.click());
+  expect(m.list()).toBeNull();
+  expect(m.backdrop()).toBeNull();
+  expect(m.onChange).not.toHaveBeenCalled();
 });
 
 it('Esc closes only the menu, not the popover around it', () => {

@@ -1,6 +1,6 @@
 import { Check, Copy, KeyRound, Plus, Search, Table2, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { enumValues } from '../lib/filters';
+import { enumValues } from '../lib/columns';
 import { filterStructure, type StructureFilter } from '../lib/structureFilter';
 import type { TableStructure } from '../lib/types';
 import { cx } from '../lib/ui';
