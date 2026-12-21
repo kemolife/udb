@@ -41,22 +41,22 @@ const connectionNames = (project: string) => {
   return [...group.querySelectorAll('[data-testid="connection-card"] span.truncate.font-semibold')].map((e) => e.textContent);
 };
 
-/** a drag in jsdom: no DataTransfer, no layout; `y` is where the pointer is in a 100 px tall element at the top */
+/**
+ * A mouse drag from `source` onto `target` (jsdom has no layout: the pointer is over `target`, at `y` in a
+ * 100 px tall box at the top of the page)
+ */
 function drag(source: Element, target: Element, y: number) {
-  const store = new Map<string, string>();
-  const dataTransfer = { setData: (t: string, v: string) => store.set(t, v), getData: (t: string) => store.get(t) ?? '', get types() { return [...store.keys()]; }, effectAllowed: 'all', dropEffect: 'move' };
   target.getBoundingClientRect = () => ({ top: 0, height: 100, bottom: 100, left: 0, right: 100, width: 100, x: 0, y: 0, toJSON: () => ({}) });
-  const fire = (el: Element, type: string) => {
-    const e = new Event(type, { bubbles: true, cancelable: true });
-    Object.assign(e, { dataTransfer, clientY: y });
-    act(() => {
-      el.dispatchEvent(e);
-    });
-  };
-  fire(source, 'dragstart');
-  fire(target, 'dragover');
-  fire(target, 'drop');
-  fire(source, 'dragend');
+  document.elementFromPoint = () => target;
+  act(() => {
+    source.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0, clientX: 50, clientY: 300 }));
+  });
+  act(() => {
+    window.dispatchEvent(new MouseEvent('mousemove', { clientX: 50, clientY: y }));
+  });
+  act(() => {
+    window.dispatchEvent(new MouseEvent('mouseup', { clientX: 50, clientY: y }));
+  });
 }
 
 it('projects show A–Z until one is dragged; the order is remembered', () => {
@@ -66,6 +66,9 @@ it('projects show A–Z until one is dragged; the order is remembered', () => {
   // Gamma onto the top half of Alpha
   drag(headers[2], groups[0], 10);
   expect(projectNames()).toEqual(['Gamma', 'Alpha', 'Beta']);
+  // the click that ends the drag does not fold the project
+  act(() => (host.querySelectorAll('[data-testid="project-header"]')[0] as HTMLElement).click());
+  expect(host.querySelectorAll('[data-testid="connection-card"]').length).toBe(4);
   expect(JSON.parse(localStorage.getItem('rowline.projectOrder')!)).toEqual(['Gamma', 'Alpha', 'Beta']);
 });
 
@@ -87,4 +90,30 @@ it('a connection dropped on a row of another project moves into that project', a
   expect(setProject).toHaveBeenCalledWith(['beta-1'], 'Alpha');
   const order = JSON.parse(localStorage.getItem('rowline.connectionOrder')!) as string[];
   expect(order.indexOf('beta-1')).toBe(order.indexOf('alpha-1') - 1);
+});
+
+it('a connection dropped on another project card, not on a row, moves into that project', async () => {
+  const card = [...host.querySelectorAll('[data-testid="connection-card"]')].find((c) => c.textContent?.includes('beta-1'))!;
+  const gamma = [...host.querySelectorAll('[data-testid="project-group"]')].find((g) => g.textContent?.includes('Gamma'))!;
+  drag(card, gamma.querySelector('[data-testid="project-header"]')!, 10);
+  await act(async () => {});
+  expect(setProject).toHaveBeenCalledWith(['beta-1'], 'Gamma');
+});
+
+it('a click without moving does not drag', () => {
+  const header = host.querySelectorAll('[data-testid="project-header"]')[0] as HTMLElement;
+  act(() => {
+    header.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0, clientX: 50, clientY: 50 }));
+  });
+  act(() => {
+    window.dispatchEvent(new MouseEvent('mousemove', { clientX: 52, clientY: 51 }));
+  });
+  expect(host.ownerDocument.querySelector('[data-testid="drag-ghost"]')).toBeNull();
+  act(() => {
+    window.dispatchEvent(new MouseEvent('mouseup', { clientX: 52, clientY: 51 }));
+  });
+  act(() => header.click());
+  // the click folded Alpha
+  expect(projectNames()).toEqual(['Alpha', 'Beta', 'Gamma']);
+  expect(host.querySelectorAll('[data-testid="connection-card"]').length).toBe(2);
 });
