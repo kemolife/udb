@@ -1,6 +1,7 @@
 import { Check, ChevronDown } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { SPECIAL_LABEL, type SpecialValue } from '../lib/fieldValues';
 import { BACKDROP_Z, CLICK_OUTSIDE_IGNORE, useDismiss, type DismissReason } from '../lib/useDismiss';
 import { LIST_SURFACE, useListNav } from '../lib/useListNav';
 import { cx } from '../lib/ui';
@@ -52,6 +53,12 @@ interface ListProps {
   anchor: Anchor;
   /** start on the first value with this prefix (a key typed on a grid cell) */
   initialText?: string;
+  /** NULL / DEFAULT entries below the values, when the column allows them */
+  specials?: readonly SpecialValue[];
+  /** the one the value holds now (checked instead of a value) */
+  special?: SpecialValue | null;
+  /** an entry was picked: sets the whole value, also for SET, and closes the menu */
+  onSpecial?: (s: SpecialValue) => void;
   ariaLabel: string;
 }
 
@@ -60,13 +67,16 @@ interface ListProps {
  * scrolls, a click outside only closes it, a window resize closes it. Keys: arrows, Home and End move; typing jumps
  * to a value; Enter or Space picks; Esc and Tab close. No key reaches what is behind it.
  */
-export function EnumList({ options, chosen, multiple = false, onChoose, onClose, anchor, initialText, ariaLabel }: ListProps) {
+export function EnumList({ options, chosen, multiple = false, onChoose, onClose, anchor, initialText, specials = [], special = null, onSpecial, ariaLabel }: ListProps) {
+  // rows: the values, then NULL / DEFAULT
+  const count = options.length + specials.length;
   const startAt = () => {
     const typed = initialText?.toLowerCase();
-    const i = typed ? options.findIndex((o) => o.toLowerCase().startsWith(typed)) : options.findIndex((o) => chosen.includes(o));
-    return Math.max(0, i);
+    if (typed) return Math.max(0, options.findIndex((o) => o.toLowerCase().startsWith(typed)));
+    if (special && specials.includes(special)) return options.length + specials.indexOf(special);
+    return Math.max(0, options.findIndex((o) => chosen.includes(o)));
   };
-  const nav = useListNav(options.length, true, startAt());
+  const nav = useListNav(count, true, startAt());
   const typed = useRef({ text: initialText?.toLowerCase() ?? '', at: Date.now() });
   useDismiss(nav.listRef, onClose, true, true, true);
 
@@ -75,6 +85,15 @@ export function EnumList({ options, chosen, multiple = false, onChoose, onClose,
   const choose = (o: string) => {
     onChoose(o);
     if (!multiple) onClose('pick');
+  };
+  const chooseSpecial = (sp: SpecialValue) => {
+    onSpecial?.(sp);
+    onClose('pick');
+  };
+  const pickRow = (i: number) => {
+    if (i < options.length) choose(options[i]);
+    else if (specials[i - options.length]) chooseSpecial(specials[i - options.length]);
+    else onClose('pick');
   };
   const onKey = (e: React.KeyboardEvent) => {
     // no key reaches the form (Enter = Apply) or the grid behind
@@ -88,11 +107,8 @@ export function EnumList({ options, chosen, multiple = false, onChoose, onClose,
     else if (e.key === 'ArrowUp') nav.step(-1);
     else if (e.key === 'Home' || e.key === 'PageUp') nav.first();
     else if (e.key === 'End' || e.key === 'PageDown') nav.last();
-    else if (e.key === 'Enter' || e.key === ' ') {
-      const o = options[nav.cursor];
-      if (o !== undefined) choose(o);
-      else onClose('pick');
-    } else if (e.key === 'Escape') onClose('escape');
+    else if (e.key === 'Enter' || e.key === ' ') pickRow(nav.cursor);
+    else if (e.key === 'Escape') onClose('escape');
     else if (e.key.length === 1 && !e.metaKey && !e.ctrlKey && !e.altKey) {
       // type-ahead: letters typed within a second add up to a prefix
       const now = Date.now();
@@ -118,12 +134,26 @@ export function EnumList({ options, chosen, multiple = false, onChoose, onClose,
       data-testid="enum-list"
     >
       {options.length === 0 && <div className="px-2 py-1.5 text-ink-3">The type has no values</div>}
-      {options.map((o, i) => (
-        <div key={o} {...nav.optionProps(i, chosen.includes(o))} className={nav.rowClass(i, 'gap-1.5 pl-1 pr-2')} onClick={() => choose(o)}>
-          <Check size={13} className={cx('shrink-0', !chosen.includes(o) && 'invisible')} />
-          <span className={cx('mono min-w-0 flex-1 truncate', o === '' && 'text-ink-3')}>{o === '' ? '(empty)' : o}</span>
-        </div>
-      ))}
+      {options.map((o, i) => {
+        // NULL / DEFAULT stand for the whole value: no value is checked then
+        const on = !special && chosen.includes(o);
+        return (
+          <div key={o} {...nav.optionProps(i, on)} className={nav.rowClass(i, 'gap-1.5 pl-1 pr-2')} onClick={() => choose(o)}>
+            <Check size={13} className={cx('shrink-0', !on && 'invisible')} />
+            <span className={cx('mono min-w-0 flex-1 truncate', o === '' && 'text-ink-3')}>{o === '' ? '(empty)' : o}</span>
+          </div>
+        );
+      })}
+      {specials.length > 0 && <div className="mx-1 my-1 h-px bg-line" role="separator" />}
+      {specials.map((sp, j) => {
+        const i = options.length + j;
+        return (
+          <div key={sp} {...nav.optionProps(i, special === sp)} className={nav.rowClass(i, 'gap-1.5 pl-1 pr-2')} onClick={() => chooseSpecial(sp)} data-special={sp}>
+            <Check size={13} className={cx('shrink-0', special !== sp && 'invisible')} />
+            <span className={cx('mono min-w-0 flex-1 truncate text-[12px]', i !== nav.cursor && 'text-ink-3')}>{SPECIAL_LABEL[sp]}</span>
+          </div>
+        );
+      })}
     </div>,
     document.getElementById('portal') ?? document.body,
   );
@@ -143,6 +173,10 @@ interface Props {
   placeholder?: string;
   /** a row panel field: no border until hovered, like the text fields next to it */
   compact?: boolean;
+  /** NULL / DEFAULT entries, their current one and what picking one does (see EnumList) */
+  specials?: readonly SpecialValue[];
+  special?: SpecialValue | null;
+  onSpecial?: (s: SpecialValue) => void;
   ariaLabel: string;
 }
 
@@ -151,7 +185,7 @@ interface Props {
  * Space, the arrows or a click open it; Enter on the closed button is left to the form around it.
  * A popover around it needs no wiring: the open list is the topmost popup, so only it reacts to clicks and keys.
  */
-export default function EnumMenu({ options, value, onChange, multiple = false, separator = ', ', autoFocus, placeholder, compact, ariaLabel }: Props) {
+export default function EnumMenu({ options, value, onChange, multiple = false, separator = ', ', autoFocus, placeholder, compact, specials, special, onSpecial, ariaLabel }: Props) {
   const [anchor, setAnchor] = useState<Anchor | null>(null);
   const button = useRef<HTMLButtonElement>(null);
 
@@ -210,6 +244,9 @@ export default function EnumMenu({ options, value, onChange, multiple = false, s
           onChoose={(o) => onChange(multiple ? toggleValue(options, chosen, o).join(separator) : o)}
           onClose={close}
           anchor={anchor}
+          specials={specials}
+          special={special}
+          onSpecial={onSpecial}
           ariaLabel={ariaLabel}
         />
       )}

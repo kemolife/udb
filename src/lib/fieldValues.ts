@@ -1,4 +1,4 @@
-import type { Cell, Engine, SqlKeyword } from './types';
+import { isSqlExpr, type Cell, type Engine, type SqlKeyword } from './types';
 
 /** One entry of the value menu next to a field in the row panel */
 export type ValueOption =
@@ -60,3 +60,22 @@ export function valueOptions(field: FieldInfo, engine: Engine, isNewRow: boolean
   if (isTextLike(field.type)) out.push({ kind: 'file' });
   return out;
 }
+
+/** NULL and DEFAULT: the values a value menu (ENUM / SET) offers besides the type's own */
+export type SpecialValue = 'null' | 'default';
+
+/** The NULL / DEFAULT entries of a value menu, by the same rules as the row panel's ⋯ menu */
+export function specialValues(field: FieldInfo, engine: Engine, isNewRow: boolean): SpecialValue[] {
+  return valueOptions(field, engine, isNewRow, null).flatMap((o) => (o.kind === 'null' || o.kind === 'default' ? [o.kind] : []));
+}
+
+/** Which of them a cell holds, or null for an ordinary value */
+export function specialOf(v: Cell): SpecialValue | null {
+  if (v === null) return 'null';
+  return isSqlExpr(v) && v.$expr.toUpperCase() === 'DEFAULT' ? 'default' : null;
+}
+
+/** The cell value an entry sets */
+export const specialCell = (s: SpecialValue): Cell => (s === 'null' ? null : { $expr: 'DEFAULT' });
+
+export const SPECIAL_LABEL: Record<SpecialValue, string> = { null: 'NULL', default: 'DEFAULT' };

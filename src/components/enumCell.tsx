@@ -1,6 +1,8 @@
 import { GridCellKind, type CustomCell, type CustomRenderer, type ProvideEditorComponent } from '@glideapps/glide-data-grid';
 import { createContext, useContext, useEffect, useRef } from 'react';
 import type { EnumChoices } from '../lib/columns';
+import { specialCell, specialOf, type SpecialValue } from '../lib/fieldValues';
+import { isSqlExpr, type Cell } from '../lib/types';
 import { EnumList, splitValues, toggleValue, type EnumCloseReason } from './EnumMenu';
 
 /** Room for the ⌄ at the right edge of an editable ENUM / SET cell */
@@ -8,11 +10,13 @@ export const CHEVRON_W = 18;
 
 export interface EnumCellData {
   kind: 'enum-cell';
-  /** the value; null for NULL and SQL expressions (DEFAULT…), which have no value to check in the menu */
-  value: string | null;
+  /** the cell's value: a string, NULL or DEFAULT (an edit from the menu can be any of them) */
+  value: Cell;
   /** what the cell shows (— for NULL, DEFAULT faint…) */
   display: string;
   choices: EnumChoices;
+  /** NULL / DEFAULT entries the column allows (by the row panel's rules) */
+  specials: readonly SpecialValue[];
   /** the mouse is on the ⌄: drawn brighter, and a click opens the menu */
   hot: boolean;
 }
@@ -33,27 +37,44 @@ export const onChevron = (localX: number, width: number) => localX >= width - CH
 /** The cell's value menu: glide opens it as the cell's overlay editor and positions it; edits go through onCellEdited */
 const EnumCellEditor: ProvideEditorComponent<EnumCell> = ({ value: cell, onChange, onFinishedEditing, target, initialValue }) => {
   const d = cell.data;
-  const text = d.value ?? '';
+  const text = typeof d.value === 'string' ? d.value : '';
   const chosen = d.choices.multiple ? splitValues(text) : text === '' ? [] : [text];
-  const withValue = (value: string): EnumCell => ({ ...cell, copyData: value, data: { ...d, value, display: value } });
+  const withValue = (value: Cell): EnumCell => {
+    const display = value === null ? '' : isSqlExpr(value) ? value.$expr : String(value);
+    return { ...cell, copyData: typeof value === 'string' ? value : '', data: { ...d, value, display } };
+  };
+
+  // the edit ends once: a pick of NULL / DEFAULT also closes the list, which reports it again
+  const done = useRef(false);
+  const finish = (v: EnumCell | undefined) => {
+    if (done.current) return;
+    done.current = true;
+    onFinishedEditing(v, [0, 0]);
+  };
 
   const rows = useContext(GridRowsVersion);
   const openedOn = useRef(rows);
   useEffect(() => {
-    if (rows !== openedOn.current) onFinishedEditing(undefined, [0, 0]);
+    if (rows !== openedOn.current && !done.current) {
+      done.current = true;
+      onFinishedEditing(undefined, [0, 0]);
+    }
   }, [rows, onFinishedEditing]);
 
   const onClose = (reason: EnumCloseReason) => {
     // one value: the pick already finished the edit; several: the ticks are kept unless Esc
     if (reason === 'pick' && !d.choices.multiple) return;
-    onFinishedEditing(d.choices.multiple && reason !== 'escape' ? cell : undefined, [0, 0]);
+    finish(d.choices.multiple && reason !== 'escape' ? cell : undefined);
   };
   return (
     <EnumList
       options={d.choices.values}
       chosen={chosen}
       multiple={d.choices.multiple}
-      onChoose={(o) => (d.choices.multiple ? onChange(withValue(toggleValue(d.choices.values, chosen, o).join(','))) : onFinishedEditing(withValue(o), [0, 0]))}
+      onChoose={(o) => (d.choices.multiple ? onChange(withValue(toggleValue(d.choices.values, chosen, o).join(','))) : finish(withValue(o)))}
+      specials={d.specials}
+      special={specialOf(d.value)}
+      onSpecial={(sp) => finish(withValue(specialCell(sp)))}
       onClose={onClose}
       anchor={{ left: target.x, top: target.y, bottom: target.y + target.height, width: target.width }}
       initialText={initialValue}

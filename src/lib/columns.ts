@@ -1,3 +1,4 @@
+import type { FieldInfo } from './fieldValues';
 import type { ColumnInfo, ResultColumn, TableStructure } from './types';
 
 /** How the grid shows a column: header badges, type hint and value style. */
@@ -14,6 +15,8 @@ export interface ColumnMeta {
   weekday: boolean;
   /** ENUM / SET column (MySQL): its values are picked from a menu instead of typed */
   enum: EnumChoices | null;
+  /** nullable, key and default: what NULL / DEFAULT a value menu offers; null without structure */
+  field: FieldInfo | null;
 }
 
 const NUMERIC = /int|decimal|numeric|float|double|real|year|serial/i;
@@ -83,6 +86,7 @@ export function columnMeta(columns: ResultColumn[], structure: TableStructure | 
       numeric,
       weekday: numeric && WEEKDAY_NAME.test(c.name),
       enum: enumChoices(type),
+      field: col ? { type, nullable: col.nullable, primaryKey: col.primaryKey, autoIncrement: col.autoIncrement, defaultValue: col.defaultValue } : null,
     };
   });
 }

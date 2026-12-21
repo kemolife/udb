@@ -2,15 +2,17 @@ import { GridCellKind, type Theme } from '@glideapps/glide-data-grid';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
+import type { SpecialValue } from '../lib/fieldValues';
+import type { Cell } from '../lib/types';
 import { GridRowsVersion, enumCellRenderer, isEnumCell, onChevron, type EnumCell } from './enumCell';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 Element.prototype.scrollIntoView ??= () => {};
 
-const cell = (value: string | null, multiple = false): EnumCell => ({
+const cell = (value: Cell, multiple = false, specials: SpecialValue[] = []): EnumCell => ({
   kind: GridCellKind.Custom,
-  data: { kind: 'enum-cell', value, display: value ?? '—', choices: { values: ['no', 'yes', 'maybe'], multiple }, hot: false },
-  copyData: value ?? '',
+  data: { kind: 'enum-cell', value, display: typeof value === 'string' ? value : '—', choices: { values: ['no', 'yes', 'maybe'], multiple }, specials, hot: false },
+  copyData: typeof value === 'string' ? value : '',
   allowOverlay: true,
 });
 
@@ -93,4 +95,23 @@ it('paste and Delete edit it like text; the ⌄ is the right edge', () => {
   expect(enumCellRenderer.onDelete!(cell('no'))!.data.value).toBe('');
   expect(onChevron(90, 100)).toBe(true);
   expect(onChevron(40, 100)).toBe(false);
+});
+
+it('NULL and DEFAULT: listed after the values, the current one checked, a pick sets it once', () => {
+  const e = openEditor(cell({ $expr: 'DEFAULT' }, true, ['null', 'default']));
+  const rows = [...document.querySelectorAll('[role=option]')];
+  expect(rows.map((r) => r.textContent)).toEqual(['no', 'yes', 'maybe', 'NULL', 'DEFAULT']);
+  expect(rows.map((r) => r.getAttribute('aria-selected'))).toEqual(['false', 'false', 'false', 'false', 'true']);
+  // the cursor starts on the current one
+  expect(e.list().getAttribute('aria-activedescendant')).toBe(rows[4].id);
+  act(() => e.option(3).click());
+  // a SET too: the pick replaces the whole value and ends the edit, once
+  expect(e.onFinishedEditing).toHaveBeenCalledTimes(1);
+  expect(e.onFinishedEditing.mock.calls[0][0].data.value).toBeNull();
+});
+
+it('no NULL / DEFAULT entries when the column allows neither', () => {
+  openEditor(cell('no', false, []));
+  expect(document.querySelector('[role=separator]')).toBeNull();
+  expect([...document.querySelectorAll('[role=option]')].map((r) => r.textContent)).toEqual(['no', 'yes', 'maybe']);
 });

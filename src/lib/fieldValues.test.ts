@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isTextLike, nowKeyword, prettyJson, valueOptions, type FieldInfo } from './fieldValues';
+import { isTextLike, nowKeyword, prettyJson, specialCell, specialOf, specialValues, valueOptions, type FieldInfo } from './fieldValues';
 
 const field = (type: string, extra: Partial<FieldInfo> = {}): FieldInfo => ({ type, nullable: true, primaryKey: false, autoIncrement: false, defaultValue: null, ...extra });
 const kinds = (opts: { kind: string }[]) => opts.map((o) => o.kind);
@@ -43,5 +43,28 @@ describe('field value menu', () => {
     expect(kinds(valueOptions(field('TEXT', { defaultValue: "'x'" }), 'sqlite', true, 'y'))).toContain('default');
     // Postgres can SET col = DEFAULT in an UPDATE, like MySQL
     expect(kinds(valueOptions(field('text', { defaultValue: "'x'::text" }), 'postgres', false, 'y'))).toContain('default');
+  });
+});
+
+describe('NULL / DEFAULT in a value menu', () => {
+  const e = "enum('no','yes')";
+  it('follows the ⋯ menu rules', () => {
+    expect(specialValues(field(e), 'mysql', false)).toEqual(['null', 'default']);
+    // NOT NULL with a default: DEFAULT only
+    expect(specialValues(field(e, { nullable: false, defaultValue: 'no' }), 'mysql', false)).toEqual(['default']);
+    // NOT NULL without a default: neither
+    expect(specialValues(field(e, { nullable: false }), 'mysql', false)).toEqual([]);
+    // SQLite: DEFAULT only for a new row
+    expect(specialValues(field(e), 'sqlite', false)).toEqual(['null']);
+    expect(specialValues(field(e), 'sqlite', true)).toEqual(['null', 'default']);
+  });
+
+  it('knows which one a cell holds and what each one sets', () => {
+    expect(specialOf(null)).toBe('null');
+    expect(specialOf({ $expr: 'DEFAULT' })).toBe('default');
+    expect(specialOf({ $expr: 'CURRENT_TIMESTAMP' })).toBeNull();
+    expect(specialOf('no')).toBeNull();
+    expect(specialCell('null')).toBeNull();
+    expect(specialCell('default')).toEqual({ $expr: 'DEFAULT' });
   });
 });

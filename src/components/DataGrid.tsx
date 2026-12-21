@@ -14,7 +14,8 @@ import {
 } from '@glideapps/glide-data-grid';
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { boolValue, weekdayName, type ColumnMeta } from '../lib/columns';
-import { isSqlExpr, type Cell, type ResultColumn, type SortSpec } from '../lib/types';
+import { specialValues } from '../lib/fieldValues';
+import { isSqlExpr, type Cell, type Engine, type ResultColumn, type SortSpec } from '../lib/types';
 import { cellStats, formatCell, formatNumber, withAlpha } from '../lib/ui';
 import { useApp } from '../store/app';
 import { CHEVRON_W, GridRowsVersion, enumCellRenderer, isEnumCell, onChevron, type EnumCell } from './enumCell';
@@ -30,7 +31,10 @@ export interface DataGridProps {
   getRowState?: (row: number) => RowState;
   isCellEdited?: (row: number, col: number) => boolean;
   editable?: boolean;
-  onEdit?: (row: number, col: number, value: string) => void;
+  /** an edit: text typed or pasted, a menu value, or NULL / DEFAULT picked from an ENUM menu */
+  onEdit?: (row: number, col: number, value: Cell) => void;
+  /** which NULL / DEFAULT entries a value menu offers depends on it (SQLite has no DEFAULT in an UPDATE) */
+  engine?: Engine;
   onSelectRows?: (rows: number[]) => void;
   sort?: SortSpec[];
   onHeaderClick?: (column: string) => void;
@@ -168,8 +172,15 @@ function fkArrowX(rect: { x: number; width: number }, alignRight: boolean, value
 
 const customRenderers = [enumCellRenderer];
 
+/** Same value: NULL, the same SQL expression, or the same text */
+function sameCell(a: Cell, b: Cell): boolean {
+  if (a === null || b === null) return a === b;
+  if (isSqlExpr(a) || isSqlExpr(b)) return isSqlExpr(a) && isSqlExpr(b) && a.$expr === b.$expr;
+  return String(a) === String(b);
+}
+
 const DataGrid = forwardRef<DataGridHandle, DataGridProps>(function DataGrid(props, ref) {
-  const { columns, meta, rowCount, getValue, getRowState, isCellEdited, editable, onEdit, onSelectRows, sort, onHeaderClick, onDeleteRows, onCellMenu, onHeaderMenu, onOpenForeignKey } = props;
+  const { columns, meta, rowCount, getValue, getRowState, isCellEdited, editable, onEdit, engine = 'mysql', onSelectRows, sort, onHeaderClick, onDeleteRows, onCellMenu, onHeaderMenu, onOpenForeignKey } = props;
   const themeKey = useThemeKey();
   const { theme, palette } = useGridTheme(themeKey);
   const [widths, setWidths] = useState<Record<string, number>>({});
@@ -275,7 +286,14 @@ const DataGrid = forwardRef<DataGridHandle, DataGridProps>(function DataGrid(pro
         const hot = !readonly && enumHover === `${col},${row}`;
         const cell: EnumCell = {
           kind: GridCellKind.Custom,
-          data: { kind: 'enum-cell', value: isNull || isExpr ? null : text, display: text, choices: m.enum, hot },
+          data: {
+            kind: 'enum-cell',
+            value,
+            display: text,
+            choices: m.enum,
+            specials: m.field && !readonly ? specialValues(m.field, engine, state === 'inserted') : [],
+            hot,
+          },
           copyData: isNull || isExpr ? '' : text,
           allowOverlay: !readonly,
           readonly,
@@ -305,7 +323,7 @@ const DataGrid = forwardRef<DataGridHandle, DataGridProps>(function DataGrid(pro
         cursor: fkHover === `${col},${row}` ? 'pointer' : undefined,
       };
     },
-    [getValue, colMeta, getRowState, isCellEdited, editable, palette, alignRight, fkHover, enumHover],
+    [getValue, colMeta, getRowState, isCellEdited, editable, palette, alignRight, fkHover, enumHover, engine],
   );
 
   const getRowThemeOverride = useCallback(
@@ -463,14 +481,14 @@ const DataGrid = forwardRef<DataGridHandle, DataGridProps>(function DataGrid(pro
         onEdit?.(row, col, newValue.data ? '1' : '0');
         return;
       }
-      const text = isEnumCell(newValue) ? newValue.data.value : newValue.kind === GridCellKind.Text ? newValue.data : null;
-      if (text === null) return;
-      // opening the editor on NULL / DEFAULT and leaving it empty keeps the value
+      const next: Cell | undefined = isEnumCell(newValue) ? newValue.data.value : newValue.kind === GridCellKind.Text ? newValue.data : undefined;
+      if (next === undefined) return;
       const old = getValue(row, col);
-      if (text === '' && (old === null || isSqlExpr(old))) return;
+      // opening the editor on NULL / DEFAULT and leaving it empty keeps the value
+      if (next === '' && (old === null || isSqlExpr(old))) return;
       // a menu closed on the value it had is no edit
-      if (isEnumCell(newValue) && old !== null && !isSqlExpr(old) && text === String(old)) return;
-      onEdit?.(row, col, text);
+      if (isEnumCell(newValue) && sameCell(next, old)) return;
+      onEdit?.(row, col, next);
     },
     [onEdit, getValue],
   );
