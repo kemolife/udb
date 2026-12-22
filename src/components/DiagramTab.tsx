@@ -19,6 +19,7 @@ import { diagramPrompt, focusedTables, groupTables, hubTables, layout, nameAffix
 import { diffSchema, hasChanges, summaryText, type TableView } from '../lib/schemaDiff';
 import { cx, formatCount } from '../lib/ui';
 import { tableKey, useApp, type DiagramTab as DiagramTabType } from '../store/app';
+import { useIsDark } from '../lib/useIsDark';
 import { useChat } from '../store/chat';
 import { useDiagramView, type DiagramActions } from '../store/diagramView';
 import { schemaWithKeys } from '../lib/virtualKeys';
@@ -72,7 +73,6 @@ function Diagram({ tab, active }: { tab: DiagramTabType; active: boolean }) {
   const cid = useConnectionId();
   const session = useWs((w) => w.session);
   const config = useApp((s) => s.connections.find((c) => c.id === cid)) ?? session.config;
-  const themeMode = useApp((s) => s.theme);
   const { openTable, updateTab } = useWsActions();
   const database = tab.database;
   // Postgres: the diagram of one schema (absent for MySQL and SQLite)
@@ -364,7 +364,7 @@ function Diagram({ tab, active }: { tab: DiagramTabType; active: boolean }) {
   }, [tab.id, shownTables, tables, relations, groups, colorOf, single, expandable, namePattern, actions]);
   useEffect(() => () => useDiagramView.getState().drop(tab.id), [tab.id]);
 
-  const isDark = themeMode === 'system' ? (window.matchMedia?.('(prefers-color-scheme: dark)').matches ?? false) : themeMode === 'dark';
+  const isDark = useIsDark();
   const summary = diff?.summary;
   const since = compare ? new Date(compare.takenAt).toLocaleString() : null;
   const showAsk = askOpen || selectedNodes.length > 1 || selectedEdges.length > 0;

@@ -1,4 +1,4 @@
-import { useRef } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ruleForValue, type FilterRule } from '../lib/filters';
 import { type Cell, type RowValues } from '../lib/types';
@@ -55,9 +55,13 @@ export default function CellMenu({ x, y, column, value, row, editable, foreignKe
     ['Delete row', onDeleteRow, !editable],
   ];
 
-  // keep the menu inside the window
+  // keep the menu inside the window: measured once it renders, before it is painted
   const left = Math.min(x, window.innerWidth - 260);
-  const top = Math.max(8, Math.min(y, window.innerHeight - (related ? 370 : 300) - (onOpenEditor ? 40 : 0) - Math.min(refs.length, 10) * 30));
+  const [top, setTop] = useState(y);
+  useLayoutEffect(() => {
+    const height = ref.current?.offsetHeight ?? 0;
+    setTop(Math.max(8, Math.min(y, window.innerHeight - height - 8)));
+  }, [y]);
 
   return createPortal(
     <div ref={ref} className="fade-in fixed z-50 w-60 rounded-lg border border-line-strong bg-surface-2 p-1 text-[12.5px] shadow-[var(--shadow)]" style={{ left, top }} data-testid="cell-menu">

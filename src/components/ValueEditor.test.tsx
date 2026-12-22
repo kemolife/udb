@@ -2,7 +2,9 @@ import { EditorView } from '@codemirror/view';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
-import { jsonError } from '../lib/fieldValues';
+import { jsonError, sameCell } from '../lib/fieldValues';
+import type { Cell } from '../lib/types';
+import { useDismiss } from '../lib/useDismiss';
 import ValueEditor from './ValueEditor';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -10,19 +12,27 @@ import ValueEditor from './ValueEditor';
 Range.prototype.getClientRects ??= () => [] as unknown as DOMRectList;
 Range.prototype.getBoundingClientRect ??= () => new DOMRect();
 
-function mount(props: { value: string; type?: string; readOnly?: boolean }) {
+function mount(props: { value: Cell; type?: string; readOnly?: boolean; nullable?: boolean }) {
   const onApply = vi.fn();
   const onClose = vi.fn();
   const host = document.createElement('div');
   document.body.append(host);
   const root = createRoot(host);
-  act(() => root.render(<ValueEditor name="payload" type={props.type ?? 'json'} value={props.value} readOnly={props.readOnly ?? false} onApply={onApply} onClose={onClose} />));
-  const q = <T extends HTMLElement>(id: string) => host.querySelector<T>(`[data-testid="${id}"]`);
-  const view = () => EditorView.findFromDOM(host.querySelector<HTMLElement>('.cm-editor')!)!;
+  const render = (value: Cell) =>
+    act(() =>
+      root.render(
+        <ValueEditor name="payload" type={props.type ?? 'json'} value={value} nullable={props.nullable ?? false} readOnly={props.readOnly ?? false} onApply={onApply} onClose={onClose} />,
+      ),
+    );
+  render(props.value);
+  // the editor portals itself to the body
+  const dialog = () => document.querySelector<HTMLElement>('[data-testid="value-editor"]')!;
+  const q = <T extends HTMLElement>(id: string) => dialog().querySelector<T>(`[data-testid="${id}"]`);
+  const view = () => EditorView.findFromDOM(dialog().querySelector<HTMLElement>('.cm-editor')!)!;
   const type = (text: string) => act(() => view().dispatch({ changes: { from: 0, to: view().state.doc.length, insert: text } }));
   // pressed in the editor's text, as when typing
   const key = (init: KeyboardEventInit) => act(() => view().contentDOM.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init })));
-  return { root, q, view, type, key, onApply, onClose };
+  return { root, q, view, type, key, render, onApply, onClose };
 }
 
 it('JSON: Format indents it, Apply hands the text back and closes', () => {
@@ -82,4 +92,74 @@ it('keys typed in the editor do not reach the app: ⌘R, ⌘F and ⌘S of the da
   expect(onApply).not.toHaveBeenCalled(); // unchanged text: nothing to apply
   window.removeEventListener('keydown', appKeys);
   act(() => root.unmount());
+});
+
+it('NULL: kept when nothing is typed; the NULL button turns it into an empty string, and a text value into NULL', () => {
+  const { root, q, key, onApply, onClose } = mount({ value: null, type: 'text', nullable: true });
+  expect(q('value-null')!.getAttribute('aria-pressed')).toBe('true');
+  expect(q<HTMLButtonElement>('value-apply')!.disabled).toBe(true);
+  key({ key: 'Enter', metaKey: true });
+  expect(onApply).not.toHaveBeenCalled();
+  expect(onClose).toHaveBeenCalledTimes(1);
+  act(() => root.unmount());
+
+  const empty = mount({ value: null, type: 'text', nullable: true });
+  act(() => empty.q('value-null')!.click());
+  expect(empty.q('value-null')!.getAttribute('aria-pressed')).toBe('false');
+  act(() => empty.q('value-apply')!.click());
+  expect(empty.onApply).toHaveBeenCalledWith('');
+  act(() => empty.root.unmount());
+
+  const toNull = mount({ value: 'words', type: 'text', nullable: true });
+  act(() => toNull.q('value-null')!.click());
+  expect(toNull.view().state.doc.toString()).toBe('');
+  act(() => toNull.q('value-apply')!.click());
+  expect(toNull.onApply).toHaveBeenCalledWith(null);
+  act(() => toNull.root.unmount());
+});
+
+it('typing replaces NULL or an expression; no NULL button for a NOT NULL column', () => {
+  const { root, q, type, onApply } = mount({ value: { $expr: 'DEFAULT' }, type: 'text' });
+  expect(q('value-null')!.textContent).toBe('DEFAULT');
+  type('x');
+  expect(q('value-null')).toBeNull();
+  act(() => q('value-apply')!.click());
+  expect(onApply).toHaveBeenCalledWith('x');
+  act(() => root.unmount());
+});
+
+it('compares with the value it opened with: a refresh of the row meanwhile is no change', () => {
+  const { root, q, render, onApply } = mount({ value: 'old', type: 'text' });
+  render('new from the database');
+  expect(q<HTMLButtonElement>('value-apply')!.disabled).toBe(true);
+  act(() => q('value-apply')!.click());
+  expect(onApply).not.toHaveBeenCalled();
+  act(() => root.unmount());
+});
+
+it('Escape outside the dialog closes the editor, not a popup under it', () => {
+  const popupClose = vi.fn();
+  function Popup() {
+    const ref = { current: document.body };
+    useDismiss(ref, popupClose);
+    return null;
+  }
+  const host = document.createElement('div');
+  document.body.append(host);
+  const popup = createRoot(host);
+  act(() => popup.render(<Popup />));
+  const { root, onClose } = mount({ value: 'x', type: 'text' });
+  act(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+  expect(onClose).toHaveBeenCalled();
+  expect(popupClose).not.toHaveBeenCalled();
+  act(() => root.unmount());
+  act(() => popup.unmount());
+});
+
+it('sameCell: NULL, expressions and text', () => {
+  expect(sameCell(null, null)).toBe(true);
+  expect(sameCell(null, '')).toBe(false);
+  expect(sameCell({ $expr: 'DEFAULT' }, { $expr: 'DEFAULT' })).toBe(true);
+  expect(sameCell({ $expr: 'DEFAULT' }, '')).toBe(false);
+  expect(sameCell(1, '1')).toBe(true);
 });

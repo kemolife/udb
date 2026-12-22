@@ -1,11 +1,17 @@
-import { useMemo } from 'react';
+import { useSyncExternalStore } from 'react';
 import { useApp } from '../store/app';
 
-/** Whether the app shows its dark theme now (for widgets like CodeMirror that take light/dark). */
+const darkQuery = () => window.matchMedia?.('(prefers-color-scheme: dark)');
+
+function subscribe(onChange: () => void): () => void {
+  const mq = darkQuery();
+  mq?.addEventListener('change', onChange);
+  return () => mq?.removeEventListener('change', onChange);
+}
+
+/** Whether the app shows its dark theme now (for widgets like CodeMirror that take light/dark). Follows the OS in 'system' mode. */
 export function useIsDark(): boolean {
   const themeMode = useApp((s) => s.theme);
-  return useMemo(() => {
-    if (themeMode !== 'system') return themeMode === 'dark';
-    return window.matchMedia?.('(prefers-color-scheme: dark)').matches ?? false;
-  }, [themeMode]);
+  const systemDark = useSyncExternalStore(subscribe, () => darkQuery()?.matches ?? false);
+  return themeMode === 'system' ? systemDark : themeMode === 'dark';
 }

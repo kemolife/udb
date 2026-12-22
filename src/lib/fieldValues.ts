@@ -1,3 +1,4 @@
+import { enumChoices } from './columns';
 import { isSqlExpr, type Cell, type Engine, type SqlKeyword } from './types';
 
 /** One entry of the value menu next to a field in the row panel */
@@ -53,7 +54,14 @@ export function isBinaryType(type: string): boolean {
 
 /** Columns the value editor opens: text and JSON. ENUM and SET pick from a menu, and binary values are only a 0x… preview. */
 export function canOpenInEditor(type: string): boolean {
-  return !/^\s*(enum|set)\s*\(/i.test(type) && isTextLike(type) && !isBinaryType(type);
+  return !enumChoices(type) && isTextLike(type) && !isBinaryType(type);
+}
+
+/** Whether two cells hold the same value: NULL only equals NULL, an SQL expression only the same expression. */
+export function sameCell(a: Cell, b: Cell): boolean {
+  if (a === null || b === null) return a === b;
+  if (isSqlExpr(a) || isSqlExpr(b)) return isSqlExpr(a) && isSqlExpr(b) && a.$expr === b.$expr;
+  return String(a) === String(b);
 }
 
 /** How the value editor shows a value: JSON for JSON columns and text holding a JSON object or array. */

@@ -26,7 +26,7 @@ import { structureWithKeys } from '../lib/virtualKeys';
 import { useReferencing, useSchema, useVirtualKeys } from '../store/schema';
 import type { Relation } from '../lib/diagram';
 import { primaryKeyAt, validRowIndexes } from '../lib/rows';
-import { isSqlExpr, type Cell, type QueryResult, type RowValues, type SortSpec, type TableStructure } from '../lib/types';
+import { type Cell, type QueryResult, type RowValues, type SortSpec, type TableStructure } from '../lib/types';
 import { MOD, cx, formatCount, matchKey } from '../lib/ui';
 import { useApp, type TableTab } from '../store/app';
 import { useWs, useWsActions } from '../store/workspace';
@@ -112,6 +112,8 @@ export default function DataTab({ tab, active }: { tab: TableTab; active: boolea
   }, [id, database, schema, tab.table]);
 
   const columnTypes = useMemo(() => Object.fromEntries(structure?.columns.map((c) => [c.name, c.dataType]) ?? []), [structure]);
+  /** A column's type as the table defines it (`enum('a','b')`, `varchar(255)`), else the driver's type name */
+  const columnType = (col: number) => columnTypes[columns[col].name] ?? columns[col].typeName;
   const filter = filterMode === 'sql' ? (tab.sqlFilter ?? '').trim() : (compileFilter(rules, engine, columnTypes) ?? '');
 
   // the row count runs once per table and filter (not on every page or sort change); Refresh and Save recount
@@ -709,7 +711,7 @@ export default function DataTab({ tab, active }: { tab: TableTab; active: boolea
           referencing={referencing
             .filter((r) => r.toColumns[0] === columns[cellMenu.col].name)
             .map((r) => ({ label: `${r.from}.${r.fromColumns[0]}${r.guessed ? ' (guessed)' : ''}`, onOpen: () => openReferencing(cellMenu.row, r) }))}
-          onOpenEditor={canOpenInEditor(columnTypes[columns[cellMenu.col].name] ?? columns[cellMenu.col].typeName) ? () => setEditorCell({ row: cellMenu.row, col: cellMenu.col }) : undefined}
+          onOpenEditor={canOpenInEditor(columnType(cellMenu.col)) ? () => setEditorCell({ row: cellMenu.row, col: cellMenu.col }) : undefined}
           onSetNull={() => editCell(cellMenu.row, cellMenu.col, null)}
           onHideColumn={shownIdx.length > 1 ? () => setHidden([...hidden, columns[cellMenu.col].name]) : undefined}
           onDeleteRow={() => deleteRows([cellMenu.row])}
@@ -718,14 +720,15 @@ export default function DataTab({ tab, active }: { tab: TableTab; active: boolea
       )}
 
       {editorCell && columns[editorCell.col] && (() => {
-        const value = getValue(editorCell.row, editorCell.col);
+        const info = structure?.columns.find((c) => c.name === columns[editorCell.col].name);
         return (
           <ValueEditor
             name={columns[editorCell.col].name}
-            type={columnTypes[columns[editorCell.col].name] ?? columns[editorCell.col].typeName}
-            value={value === null || isSqlExpr(value) ? '' : String(value)}
+            type={columnType(editorCell.col)}
+            value={getValue(editorCell.row, editorCell.col)}
+            nullable={!!info && info.nullable && !info.primaryKey}
             readOnly={!editable || getRowState(editorCell.row) === 'deleted'}
-            onApply={(text) => editCell(editorCell.row, editorCell.col, text)}
+            onApply={(cell) => editCell(editorCell.row, editorCell.col, cell)}
             onClose={() => setEditorCell(null)}
           />
         );

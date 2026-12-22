@@ -4,42 +4,59 @@ import { EditorView } from '@codemirror/view';
 import CodeMirror, { type ReactCodeMirrorRef } from '@uiw/react-codemirror';
 import { X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { confirmDialog } from '../lib/api';
-import { editorMode, jsonError, prettyJson } from '../lib/fieldValues';
+import { editorMode, jsonError, prettyJson, sameCell } from '../lib/fieldValues';
+import { isSqlExpr, type Cell, type SqlExpr } from '../lib/types';
 import { cx, MOD } from '../lib/ui';
+import { useDismiss } from '../lib/useDismiss';
 import { useIsDark } from '../lib/useIsDark';
 
 interface Props {
   /** column name and type, shown in the header */
   name: string;
   type: string;
-  value: string;
+  /** the cell when the editor opens; it is compared with this, so a refresh of the row meanwhile changes nothing */
+  value: Cell;
+  /** whether the column takes NULL: the editor then offers it */
+  nullable: boolean;
   readOnly: boolean;
   /** why the value can't be changed, shown in place of Apply */
   readOnlyReason?: string;
-  onApply: (text: string) => void;
+  /** the new value, only when it differs from `value`; the caller adds it to the row as an unsaved change */
+  onApply: (value: Cell) => void;
   onClose: () => void;
 }
 
-/** A large editor for one value: text or JSON (highlighted, checked, formatted). Apply puts the text into the row as an unsaved change. */
-export default function ValueEditor({ name, type, value, readOnly, readOnlyReason, onApply, onClose }: Props) {
+/** NULL or an SQL expression (DEFAULT, CURRENT_TIMESTAMP) in place of text */
+type Special = { cell: null | SqlExpr };
+
+const specialOf = (v: Cell): Special | null => (v === null || isSqlExpr(v) ? { cell: v } : null);
+
+/** A large editor for one value: text or JSON (highlighted, checked, formatted). Apply puts the value into the row as an unsaved change. */
+export default function ValueEditor({ name, type, value, nullable, readOnly, readOnlyReason, onApply, onClose }: Props) {
   const isDark = useIsDark();
   const ref = useRef<ReactCodeMirrorRef>(null);
-  const [text, setText] = useState(value);
-  const [mode, setMode] = useState(() => editorMode(type, value));
+  const [initial] = useState(value);
+  const [text, setText] = useState(() => (specialOf(initial) ? '' : String(initial)));
+  // shown as a pressed NULL (or DEFAULT…) button; typing, or a click on it, turns the value into the text
+  const [special, setSpecial] = useState(() => specialOf(initial));
+  const [mode, setMode] = useState(() => editorMode(type, text));
   const [wrap, setWrap] = useState(true);
-  const dirty = text !== value;
+  const result: Cell = special ? special.cell : text;
+  const dirty = !sameCell(result, initial);
+  const specialLabel = special ? (special.cell === null ? 'NULL' : special.cell.$expr) : null;
   const error = mode === 'json' ? jsonError(text) : null;
   const pretty = mode === 'json' ? prettyJson(text) : null;
 
   // the latest state for the key handler, which is added once
-  const state = useRef({ dirty, text, readOnly });
-  state.current = { dirty, text, readOnly };
+  const state = useRef({ dirty, result, readOnly });
+  state.current = { dirty, result, readOnly };
 
   const apply = useCallback(() => {
     const s = state.current;
     if (s.readOnly) return;
-    if (s.dirty) onApply(s.text);
+    if (s.dirty) onApply(s.result);
     onClose();
   }, [onApply, onClose]);
 
@@ -67,20 +84,29 @@ export default function ValueEditor({ name, type, value, readOnly, readOnlyReaso
         void cancel();
       }
     };
-    // Escape with the focus outside the dialog (after a click on its header)
-    const onWindowKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !e.defaultPrevented && !(e.target instanceof Node && dialog.current?.contains(e.target))) void cancel();
-    };
     const el = dialog.current;
     window.addEventListener('keydown', onApplyKey, true);
     el?.addEventListener('keydown', onDialogKey);
-    window.addEventListener('keydown', onWindowKey);
     return () => {
       window.removeEventListener('keydown', onApplyKey, true);
       el?.removeEventListener('keydown', onDialogKey);
-      window.removeEventListener('keydown', onWindowKey);
     };
   }, [apply, cancel]);
+
+  // Escape with the focus outside the dialog (after a click on its header); on the popup stack, so a popup under
+  // the editor doesn't close too. Clicks outside go to the backdrop below, and switching apps keeps it open.
+  useDismiss(dialog, (reason) => {
+    if (reason === 'escape') void cancel();
+  }, true, false);
+
+  const toggleNull = () => {
+    if (special) setSpecial(null);
+    else {
+      setSpecial({ cell: null });
+      setText('');
+    }
+    ref.current?.view?.focus();
+  };
 
   useEffect(() => {
     const t = setTimeout(() => ref.current?.view?.focus(), 0);
@@ -94,7 +120,7 @@ export default function ValueEditor({ name, type, value, readOnly, readOnlyReaso
 
   const lines = text === '' ? 0 : text.split('\n').length;
 
-  return (
+  return createPortal(
     <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/25 p-6 backdrop-blur-[2px]" onMouseDown={() => void cancel()}>
       <div
         className="fade-in flex h-[min(720px,88vh)] w-[min(960px,94vw)] flex-col overflow-hidden rounded-2xl border border-line bg-surface shadow-[var(--shadow)]"
@@ -122,6 +148,18 @@ export default function ValueEditor({ name, type, value, readOnly, readOnlyReaso
               </button>
             ))}
           </div>
+          {(special || (nullable && !readOnly)) && (
+            <button
+              className={cx('btn mono h-7 text-[11px]', special && '!bg-surface-3')}
+              aria-pressed={!!special}
+              disabled={readOnly}
+              onClick={toggleNull}
+              title={special ? 'Use the text instead: empty text is an empty string' : 'Set NULL'}
+              data-testid="value-null"
+            >
+              {specialLabel ?? 'NULL'}
+            </button>
+          )}
           <button className={cx('btn h-7 text-[11.5px]', wrap && '!bg-surface-3')} aria-pressed={wrap} onClick={() => setWrap(!wrap)} title="Wrap long lines">
             Wrap
           </button>
@@ -145,7 +183,11 @@ export default function ValueEditor({ name, type, value, readOnly, readOnlyReaso
             extensions={extensions}
             editable={!readOnly}
             readOnly={readOnly}
-            onChange={setText}
+            placeholder={specialLabel ?? undefined}
+            onChange={(v) => {
+              setText(v);
+              setSpecial(null);
+            }}
             basicSetup={{ foldGutter: mode === 'json', highlightActiveLineGutter: true, autocompletion: false }}
           />
         </div>
@@ -174,6 +216,7 @@ export default function ValueEditor({ name, type, value, readOnly, readOnlyReaso
           )}
         </div>
       </div>
-    </div>
+    </div>,
+    document.getElementById('portal') ?? document.body,
   );
 }

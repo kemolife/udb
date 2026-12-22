@@ -252,21 +252,17 @@ function Field({ name, info, foreignKey, edited, engine, isNewRow, value, readOn
           </button>
         )}
       </div>
-      {expanded &&
-        createPortal(
-          <ValueEditor
-            name={name}
-            type={info.type}
-            value={draft}
-            readOnly={readOnly}
-            onApply={(t) => {
-              setDraft(t);
-              if (t !== text || ((value === null || expr) && t !== '')) onCommit(t);
-            }}
-            onClose={() => setExpanded(false)}
-          />,
-          document.body,
-        )}
+      {expanded && (
+        <ValueEditor
+          name={name}
+          type={info.type}
+          value={value}
+          nullable={info.nullable && !info.primaryKey}
+          readOnly={readOnly}
+          onApply={onCommit}
+          onClose={() => setExpanded(false)}
+        />
+      )}
       {menu &&
         createPortal(
           <div
