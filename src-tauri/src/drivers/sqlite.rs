@@ -8,6 +8,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 const BLOB_PREVIEW_BYTES: usize = 256;
+/// JavaScript numbers are exact up to here; larger integers travel as text, like in the MySQL and Postgres drivers
+const MAX_SAFE_INT: u64 = 1 << 53;
 
 pub struct SqliteSession {
     conn: Arc<Mutex<Connection>>,
@@ -403,6 +405,7 @@ fn run_query(c: &Connection, sql: &str, params: &[rusqlite::types::Value], max_r
 pub(crate) fn sqlite_to_json(v: ValueRef) -> Value {
     match v {
         ValueRef::Null => Value::Null,
+        ValueRef::Integer(i) if i.unsigned_abs() > MAX_SAFE_INT => Value::String(i.to_string()),
         ValueRef::Integer(i) => Value::from(i),
         ValueRef::Real(f) => serde_json::Number::from_f64(f).map(Value::Number).unwrap_or(Value::String(f.to_string())),
         ValueRef::Text(t) => Value::String(String::from_utf8_lossy(t).to_string()),
@@ -422,7 +425,12 @@ fn json_to_sqlite(v: &Value) -> rusqlite::types::Value {
         Value::Null => V::Null,
         Value::Bool(b) => V::Integer(*b as i64),
         Value::Number(n) => n.as_i64().map(V::Integer).unwrap_or_else(|| V::Real(n.as_f64().unwrap_or(0.0))),
-        Value::String(s) => V::Text(s.clone()),
+        // a big integer that was sent as text: a column without a type would not match or store it as a number.
+        // A TEXT column turns it back into the same text.
+        Value::String(s) => match s.parse::<i64>() {
+            Ok(i) if i.unsigned_abs() > MAX_SAFE_INT && i.to_string() == *s => V::Integer(i),
+            _ => V::Text(s.clone()),
+        },
         other => V::Text(other.to_string()),
     }
 }
@@ -491,6 +499,33 @@ mod tests {
         assert_eq!(last.rows.len(), 1);
         assert!(!last.truncated);
         assert_eq!(s.count(PageRequest { filter: Some("email IS NOT NULL".into()), ..req }).await.unwrap(), 2);
+    }
+
+    /// JavaScript rounds 9007199254740993 to …992: as a JSON number, an edit of the one row would change the other
+    #[tokio::test]
+    async fn big_integers_stay_exact_and_edits_hit_their_own_row() {
+        let (_d, s) = test_db().await;
+        for (table, id_type) in [("typed", "integer"), ("untyped", ""), ("texts", "text")] {
+            s.execute(format!("create table {table} (id {id_type} primary key, v); insert into {table} values (9007199254740992, 'a'), (9007199254740993, 'b'), (9007199254740994, 'c')"), 1).await.unwrap();
+            let changes: ChangeSet = serde_json::from_value(json!({
+                "updates": [{ "key": {"id": "9007199254740993"}, "values": {"v": "edited"} }],
+                "deletes": [{ "id": "9007199254740994" }]
+            }))
+            .unwrap();
+            assert_eq!(s.apply_changes(table.into(), changes).await.unwrap(), 2, "{table}");
+            let r = s.execute(format!("select cast(id as text), v from {table} order by id"), 10).await.unwrap();
+            assert_eq!(r[0].rows, vec![vec![json!("9007199254740992"), json!("a")], vec![json!("9007199254740993"), json!("edited")]], "{table}");
+        }
+        let r = s.execute("select 9007199254740992, 9007199254740993, -9007199254740993, 9223372036854775807".into(), 1).await.unwrap();
+        assert_eq!(r[0].rows[0], vec![json!(9007199254740992i64), json!("9007199254740993"), json!("-9007199254740993"), json!("9223372036854775807")]);
+        // only what the grid could not send as a number is read back as one
+        s.execute("create table w (id integer primary key, v); insert into w values (1, null)".into(), 1).await.unwrap();
+        for (sent, kind) in [("42", "text"), ("09007199254740993", "text"), ("9007199254740993", "integer")] {
+            let changes: ChangeSet = serde_json::from_value(json!({ "updates": [{ "key": {"id": 1}, "values": {"v": sent} }] })).unwrap();
+            s.apply_changes("w".into(), changes).await.unwrap();
+            let r = s.execute("select typeof(v), cast(v as text) from w".into(), 1).await.unwrap();
+            assert_eq!(r[0].rows[0], vec![json!(kind), json!(sent)]);
+        }
     }
 
     #[tokio::test]
