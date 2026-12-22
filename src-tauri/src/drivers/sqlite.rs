@@ -330,6 +330,7 @@ impl SqliteSession {
         let statements = sqlgen::change_set_statements(Dialect::Sqlite, None, None, &table, &changes, &Default::default())?;
         self.with_conn(move |c| {
             let tx = c.transaction()?;
+            refuse_blobs(&tx, &table, &changes)?;
             let mut total = 0u64;
             for st in &statements {
                 let params: Vec<rusqlite::types::Value> = st.params.iter().map(json_to_sqlite).collect();
@@ -344,6 +345,23 @@ impl SqliteSession {
     pub fn cancel(&self) {
         self.interrupt.interrupt();
     }
+}
+
+/// A blob is shown as a cut `0x…` preview: writing that text back would replace its content.
+fn refuse_blobs(c: &Connection, table: &str, changes: &ChangeSet) -> AppResult<()> {
+    for upd in &changes.updates {
+        let Some((cols, st)) = sqlgen::sqlite_blob_check(table, upd)? else { continue };
+        let mut stmt = c.prepare(&st.sql)?;
+        let mut rows = stmt.query(rusqlite::params_from_iter(st.params.iter().map(json_to_sqlite)))?;
+        while let Some(r) = rows.next()? {
+            for (i, col) in cols.iter().enumerate() {
+                if r.get::<_, bool>(i)? {
+                    return Err(AppError::msg(format!("Column \"{col}\" holds a BLOB in this row: binary values can't be edited in the grid.")));
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 fn file_label(path: &str) -> String {
@@ -588,6 +606,26 @@ mod tests {
         assert!(s.apply_changes("customers".into(), bad).await.is_err());
         let r = s.execute("select name from customers where id = 1".into(), 10).await.unwrap();
         assert_eq!(r[0].rows[0][0], json!("Ann"));
+    }
+
+    #[tokio::test]
+    async fn a_blob_is_not_replaced_by_text() {
+        let (_d, s) = test_db().await;
+        s.execute("create table t (id integer primary key, v, \"n\"\"x\" text); insert into t values (1, x'CAFE', x'00'), (2, 'words', 'a')".into(), 1).await.unwrap();
+        let set = |id: i64, values: Value| -> ChangeSet { serde_json::from_value(json!({ "updates": [{ "key": {"id": id}, "values": values }] })).unwrap() };
+        // columns without a type and text columns can hold a blob too; nothing of the change set is written
+        for values in [json!({"v": "0xCAFE edited"}), json!({"n\"x": "text"})] {
+            let mut changes = set(1, values);
+            changes.updates.insert(0, set(2, json!({"v": "first"})).updates.remove(0));
+            let err = s.apply_changes("t".into(), changes).await.unwrap_err().to_string();
+            assert!(err.contains("holds a BLOB"), "{err}");
+        }
+        let r = s.execute("select typeof(v), hex(v) from t where id = 1; select v from t where id = 2".into(), 10).await.unwrap();
+        assert_eq!(r[0].rows[0], vec![json!("blob"), json!("CAFE")]);
+        assert_eq!(r[1].rows[0][0], json!("words"));
+        // text in the same column, and NULL over a blob, are fine
+        assert_eq!(s.apply_changes("t".into(), set(2, json!({"v": "0xCAFE"}))).await.unwrap(), 1);
+        assert_eq!(s.apply_changes("t".into(), set(1, json!({"v": null}))).await.unwrap(), 1);
     }
 
     #[tokio::test]

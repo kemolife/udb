@@ -2,13 +2,13 @@ import { json, jsonParseLinter } from '@codemirror/lang-json';
 import { linter, lintGutter } from '@codemirror/lint';
 import { EditorState } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
-import CodeMirror, { type ReactCodeMirrorRef } from '@uiw/react-codemirror';
+import CodeMirror, { ExternalChange, type ReactCodeMirrorRef } from '@uiw/react-codemirror';
 import { X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { confirmDialog } from '../lib/api';
-import { editorMode, jsonError, lineBreaks, prettyJson, sameCell } from '../lib/fieldValues';
-import { isSqlExpr, type Cell, type SqlExpr } from '../lib/types';
+import { editorMode, isJsonContainer, jsonError, lineBreaks, needsValidJson, prettyJson, sameCell } from '../lib/fieldValues';
+import { isSqlExpr, type Cell, type Engine, type SqlExpr } from '../lib/types';
 import { cx, MOD } from '../lib/ui';
 import { useDismiss } from '../lib/useDismiss';
 import { useIsDark } from '../lib/useIsDark';
@@ -17,6 +17,7 @@ interface Props {
   /** column name and type, shown in the header */
   name: string;
   type: string;
+  engine: Engine;
   /** the cell when the editor opens; it is compared with this, so a refresh of the row meanwhile changes nothing */
   value: Cell;
   /** whether the column takes NULL: the editor then offers it */
@@ -34,8 +35,10 @@ type Special = { cell: null | SqlExpr };
 
 const specialOf = (v: Cell): Special | null => (v === null || isSqlExpr(v) ? { cell: v } : null);
 
+const labelOf = (s: Special) => (s.cell === null ? 'NULL' : s.cell.$expr);
+
 /** A large editor for one value: text or JSON (highlighted, checked, formatted). Apply puts the value into the row as an unsaved change. */
-export default function ValueEditor({ name, type, value, nullable, readOnly, readOnlyReason, onApply, onClose }: Props) {
+export default function ValueEditor({ name, type, engine, value, nullable, readOnly, readOnlyReason, onApply, onClose }: Props) {
   const isDark = useIsDark();
   const ref = useRef<ReactCodeMirrorRef>(null);
   const [initial] = useState(value);
@@ -43,23 +46,45 @@ export default function ValueEditor({ name, type, value, nullable, readOnly, rea
   // CodeMirror turns every line break into \n; `output` has the value's own ones again
   const [text, setText] = useState(() => (specialOf(initial) ? '' : breaks === 'crlf' ? String(initial).replace(/\r\n/g, '\n') : String(initial)));
   const output = breaks === 'crlf' ? text.replace(/\n/g, '\r\n') : text;
-  // shown as a pressed NULL (or DEFAULT…) button; typing, or a click on it, turns the value into the text
+  // NULL or an expression, shown as its pressed button. The text is kept meanwhile, so turning it off brings it back.
   const [special, setSpecial] = useState(() => specialOf(initial));
-  const [mode, setMode] = useState(() => editorMode(type, text));
+  const shown = special ? '' : text;
+  const [mode, setMode] = useState(() => editorMode(type, text, engine));
   const [wrap, setWrap] = useState(true);
   const result: Cell = special ? special.cell : output;
   const dirty = !sameCell(result, initial);
-  const specialLabel = special ? (special.cell === null ? 'NULL' : special.cell.$expr) : null;
-  const error = mode === 'json' ? jsonError(text) : null;
-  const pretty = mode === 'json' ? prettyJson(text) : null;
+  const specialLabel = special ? labelOf(special) : null;
+  // the buttons: the expression the cell opened with, and NULL
+  const opened = specialOf(initial);
+  const specials: Special[] = [...(opened && opened.cell !== null ? [opened] : []), ...(opened?.cell === null || (nullable && !readOnly) ? [{ cell: null }] : [])];
+  // the column refuses anything but JSON, also when it is shown as text
+  const strict = needsValidJson(type, engine);
+  const checked = !special && (strict || mode === 'json');
+  // parsing a large document takes a while: only when the text changes
+  const error = useMemo(() => (!checked ? null : strict && !text.trim() ? 'Empty text is not valid JSON' : jsonError(text)), [checked, strict, text]);
+  const invalid = strict && error !== null;
+  const canFormat = !special && error === null && isJsonContainer(text);
+  // Changes the shown text at once. Left to CodeMirror's `value` prop it waits for a pause in typing, and a click on
+  // NULL and back within that pause would leave the editor empty.
+  const show = (next: string) => {
+    const view = ref.current?.view;
+    if (view && view.state.doc.toString() !== next) view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: next }, annotations: ExternalChange.of(true) });
+  };
+  const format = () => {
+    const pretty = prettyJson(text);
+    if (pretty === null) return;
+    show(pretty);
+    setText(pretty);
+  };
 
   // the latest state for the key handler, which is added once
-  const state = useRef({ dirty, result, readOnly });
-  state.current = { dirty, result, readOnly };
+  const state = useRef({ dirty, result, readOnly, invalid });
+  state.current = { dirty, result, readOnly, invalid };
 
   const apply = useCallback(() => {
     const s = state.current;
     if (s.readOnly) return;
+    if (s.dirty && s.invalid) return;
     if (s.dirty) onApply(s.result);
     onClose();
   }, [onApply, onClose]);
@@ -110,12 +135,10 @@ export default function ValueEditor({ name, type, value, nullable, readOnly, rea
     if (reason === 'escape') void cancel();
   }, true, false);
 
-  const toggleNull = () => {
-    if (special) setSpecial(null);
-    else {
-      setSpecial({ cell: null });
-      setText('');
-    }
+  const toggle = (s: Special) => {
+    const next = special && sameCell(special.cell, s.cell) ? null : s;
+    show(next ? '' : text);
+    setSpecial(next);
     ref.current?.view?.focus();
   };
 
@@ -129,7 +152,7 @@ export default function ValueEditor({ name, type, value, nullable, readOnly, rea
     [mode, wrap, breaks],
   );
 
-  const lines = text === '' ? 0 : text.split('\n').length;
+  const lines = shown === '' ? 0 : shown.split('\n').length;
 
   return createPortal(
     <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/25 p-6 backdrop-blur-[2px]" onMouseDown={() => void cancel()}>
@@ -159,23 +182,27 @@ export default function ValueEditor({ name, type, value, nullable, readOnly, rea
               </button>
             ))}
           </div>
-          {(special || (nullable && !readOnly)) && (
-            <button
-              className={cx('btn mono h-7 text-[11px]', special && '!bg-surface-3')}
-              aria-pressed={!!special}
-              disabled={readOnly}
-              onClick={toggleNull}
-              title={special ? 'Use the text instead: empty text is an empty string' : 'Set NULL'}
-              data-testid="value-null"
-            >
-              {specialLabel ?? 'NULL'}
-            </button>
-          )}
+          {specials.map((s) => {
+            const on = !!special && sameCell(special.cell, s.cell);
+            return (
+              <button
+                key={labelOf(s)}
+                className={cx('btn mono h-7 text-[11px]', on && '!bg-surface-3')}
+                aria-pressed={on}
+                disabled={readOnly}
+                onClick={() => toggle(s)}
+                title={on ? 'Use the text instead: empty text is an empty string' : `Set ${labelOf(s)}`}
+                data-testid={s.cell === null ? 'value-null' : 'value-expr'}
+              >
+                {labelOf(s)}
+              </button>
+            );
+          })}
           <button className={cx('btn h-7 text-[11.5px]', wrap && '!bg-surface-3')} aria-pressed={wrap} onClick={() => setWrap(!wrap)} title="Wrap long lines">
             Wrap
           </button>
           {mode === 'json' && !readOnly && (
-            <button className="btn h-7 text-[11.5px]" disabled={pretty === null || pretty === text} onClick={() => pretty !== null && setText(pretty)} title="Indent the JSON" data-testid="value-format">
+            <button className="btn h-7 text-[11.5px]" disabled={!canFormat} onClick={format} title="Indent the JSON" data-testid="value-format">
               Format
             </button>
           )}
@@ -187,7 +214,7 @@ export default function ValueEditor({ name, type, value, nullable, readOnly, rea
         <div className="min-h-0 flex-1" data-testid="value-editor-text">
           <CodeMirror
             ref={ref}
-            value={text}
+            value={shown}
             height="100%"
             className="h-full text-[12.5px]"
             theme={isDark ? 'dark' : 'light'}
@@ -205,8 +232,8 @@ export default function ValueEditor({ name, type, value, nullable, readOnly, rea
 
         <div className="flex items-center gap-3 border-t border-line px-4 py-2.5 text-[11.5px]">
           <div className="min-w-0 flex-1 truncate text-ink-3" data-testid="value-status">
-            {lines} {lines === 1 ? 'line' : 'lines'} · {output.length} {output.length === 1 ? 'character' : 'characters'}
-            {mode === 'json' && text.trim() !== '' && (error ? <span className="ml-2 text-danger">{error}</span> : <span> · valid JSON</span>)}
+            {lines} {lines === 1 ? 'line' : 'lines'} · {special ? 0 : output.length} {!special && output.length === 1 ? 'character' : 'characters'}
+            {error ? <span className="ml-2 text-danger">{error}</span> : checked && text.trim() !== '' && <span> · valid JSON</span>}
           </div>
           {readOnly ? (
             <>
@@ -220,7 +247,7 @@ export default function ValueEditor({ name, type, value, nullable, readOnly, rea
               <button className="btn" onClick={() => void cancel()}>
                 Cancel
               </button>
-              <button className="btn btn-primary" onClick={apply} disabled={!dirty} title={`Apply to the row; Save in the panel writes it (${MOD}↵)`} data-testid="value-apply">
+              <button className="btn btn-primary" onClick={apply} disabled={!dirty || invalid} title={invalid ? 'The column only takes valid JSON' : `Apply to the row; Save in the panel writes it (${MOD}↵)`} data-testid="value-apply">
                 Apply <span className="opacity-70">{MOD}↵</span>
               </button>
             </>

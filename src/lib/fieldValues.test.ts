@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { canOpenInEditor, editorMode, isBinaryType, isTextLike, nowKeyword, prettyJson, specialCell, specialOf, specialValues, valueOptions, type FieldInfo } from './fieldValues';
+import { canOpenInEditor, editorMode, isBinaryType, isTextLike, needsValidJson, nowKeyword, prettyJson, specialCell, specialOf, specialValues, valueOptions, type FieldInfo } from './fieldValues';
 
 const field = (type: string, extra: Partial<FieldInfo> = {}): FieldInfo => ({ type, nullable: true, primaryKey: false, autoIncrement: false, defaultValue: null, ...extra });
 const kinds = (opts: { kind: string }[]) => opts.map((o) => o.kind);
@@ -70,21 +70,49 @@ describe('NULL / DEFAULT in a value menu', () => {
 });
 
 describe('value editor', () => {
-  it('isBinaryType: blobs, binary, bit and spatial types; not text', () => {
-    for (const t of ['blob', 'LONGBLOB', 'varbinary(16)', 'binary(16)', 'bit(1)', 'geometry', 'point', 'multipolygon']) expect(isBinaryType(t)).toBe(true);
-    for (const t of ['text', 'varchar(255)', 'json', 'bigint', 'enum(\'a\')']) expect(isBinaryType(t)).toBe(false);
+  it('isBinaryType: by engine', () => {
+    for (const t of ['blob', 'LONGBLOB', 'varbinary(16)', 'binary(16)', 'bit(1)', 'geometry', 'point', 'multipolygon']) expect(isBinaryType(t, 'mysql')).toBe(true);
+    for (const t of ['text', 'varchar(255)', 'json', 'bigint', "enum('a')"]) expect(isBinaryType(t, 'mysql')).toBe(false);
+    for (const t of ['bytea', 'BYTEA']) expect(isBinaryType(t, 'postgres')).toBe(true);
+    for (const t of ['text', 'jsonb', 'point', 'bytea[]']) expect(isBinaryType(t, 'postgres')).toBe(false);
+    expect(isBinaryType('BLOB', 'sqlite')).toBe(true);
+    expect(isBinaryType('', 'sqlite')).toBe(false);
   });
 
   it('canOpenInEditor: text and JSON; not ENUM, SET, binary or numbers', () => {
-    for (const t of ['text', 'LONGTEXT', 'varchar(255)', 'json', 'jsonb', '']) expect(canOpenInEditor(t)).toBe(true);
-    for (const t of ["enum('a','b')", "set('a','b')", 'blob', 'int', 'datetime']) expect(canOpenInEditor(t)).toBe(false);
+    for (const t of ['text', 'LONGTEXT', 'varchar(255)', 'json']) expect(canOpenInEditor(t, 'mysql')).toBe(true);
+    for (const t of ["enum('a','b')", "set('a','b')", 'blob', 'int', 'datetime']) expect(canOpenInEditor(t, 'mysql')).toBe(false);
+    for (const t of ['text', 'jsonb', 'text[]', 'point']) expect(canOpenInEditor(t, 'postgres')).toBe(true);
+    expect(canOpenInEditor('bytea', 'postgres')).toBe(false);
+    expect(canOpenInEditor('', 'sqlite')).toBe(true);
   });
 
   it('editorMode: JSON columns, and text holding a JSON object or array', () => {
-    expect(editorMode('json', '')).toBe('json');
-    expect(editorMode('longtext', ' {"a": 1}')).toBe('json');
-    expect(editorMode('text', '[1, 2]')).toBe('json');
-    expect(editorMode('text', '42')).toBe('text');
-    expect(editorMode('varchar(255)', '{not json')).toBe('text');
+    expect(editorMode('json', '', 'mysql')).toBe('json');
+    for (const v of ['', '42', '"x"']) expect(editorMode('jsonb', v, 'postgres')).toBe('json');
+    expect(editorMode('json[]', '{1,2}', 'postgres')).toBe('text'); // an array literal
+    expect(editorMode('longtext', ' {"a": 1}', 'mysql')).toBe('json');
+    expect(editorMode('text', '[1, 2]', 'mysql')).toBe('json');
+    expect(editorMode('text', '42', 'mysql')).toBe('text');
+    expect(editorMode('varchar(255)', '{not json', 'mysql')).toBe('text');
+  });
+
+  it('needsValidJson: JSON columns, except in SQLite', () => {
+    expect(needsValidJson('json', 'mysql')).toBe(true);
+    expect(needsValidJson('jsonb', 'postgres')).toBe(true);
+    expect(needsValidJson('json[]', 'postgres')).toBe(false);
+    expect(needsValidJson('text', 'postgres')).toBe(false);
+    expect(needsValidJson('JSON', 'sqlite')).toBe(false);
+  });
+
+  it('prettyJson changes whitespace only: big numbers, 1.0, repeated keys and escapes stay', () => {
+    expect(prettyJson('{"id":9007199254740993,"a":1.0,"a":1e2,"u":"\\u00e9 \\"{,:"}')).toBe('{\n  "id": 9007199254740993,\n  "a": 1.0,\n  "a": 1e2,\n  "u": "\\u00e9 \\"{,:"\n}');
+  });
+
+  it('prettyJson lays out like JSON.stringify', () => {
+    const value = { a: [], b: {}, c: [1, [2, { d: null }], 'x\\'], 'e "f"': { g: true, h: -1.5 }, i: '' };
+    const pretty = JSON.stringify(value, null, 2);
+    for (const text of [JSON.stringify(value), pretty, JSON.stringify(value, null, '\t'), ' [ ] ', '{ }']) expect(prettyJson(text)).toBe(JSON.stringify(JSON.parse(text), null, 2));
+    expect(prettyJson(pretty)).toBe(pretty);
   });
 });

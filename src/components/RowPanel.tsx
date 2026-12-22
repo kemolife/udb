@@ -150,7 +150,7 @@ function Field({ name, info, foreignKey, edited, engine, isNewRow, value, readOn
   const choices = readOnly ? null : enumChoices(info.type);
   const options = readOnly || choices ? [] : valueOptions(info, engine, isNewRow, value);
   const placeholder = expr ?? (value === null ? 'null' : '');
-  const canExpand = !choices && canOpenInEditor(info.type);
+  const canExpand = !choices && canOpenInEditor(info.type, engine);
 
   const choose = async (o: ValueOption) => {
     setMenu(null);

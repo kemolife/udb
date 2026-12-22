@@ -3,7 +3,7 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
 import { jsonError, lineBreaks, sameCell } from '../lib/fieldValues';
-import type { Cell } from '../lib/types';
+import type { Cell, Engine } from '../lib/types';
 import { useDismiss } from '../lib/useDismiss';
 import ValueEditor from './ValueEditor';
 
@@ -12,7 +12,7 @@ import ValueEditor from './ValueEditor';
 Range.prototype.getClientRects ??= () => [] as unknown as DOMRectList;
 Range.prototype.getBoundingClientRect ??= () => new DOMRect();
 
-function mount(props: { value: Cell; type?: string; readOnly?: boolean; nullable?: boolean }) {
+function mount(props: { value: Cell; type?: string; engine?: Engine; readOnly?: boolean; nullable?: boolean }) {
   const onApply = vi.fn();
   const onClose = vi.fn();
   const host = document.createElement('div');
@@ -21,7 +21,7 @@ function mount(props: { value: Cell; type?: string; readOnly?: boolean; nullable
   const render = (value: Cell) =>
     act(() =>
       root.render(
-        <ValueEditor name="payload" type={props.type ?? 'json'} value={value} nullable={props.nullable ?? false} readOnly={props.readOnly ?? false} onApply={onApply} onClose={onClose} />,
+        <ValueEditor name="payload" type={props.type ?? 'json'} engine={props.engine ?? 'mysql'} value={value} nullable={props.nullable ?? false} readOnly={props.readOnly ?? false} onApply={onApply} onClose={onClose} />,
       ),
     );
   render(props.value);
@@ -49,7 +49,7 @@ it('JSON: Format indents it, Apply hands the text back and closes', () => {
 });
 
 it('shows the JSON error; ⌘↵ applies, Escape without changes closes without applying', () => {
-  const { root, q, type, key, onApply, onClose } = mount({ value: '{"a": 1}' });
+  const { root, q, type, key, onApply, onClose } = mount({ value: '{"a": 1}', type: 'text' });
   type('{"a": }');
   expect(q('value-status')!.querySelector('.text-danger')!.textContent).toBe(jsonError('{"a": }'));
   expect(q('value-status')!.textContent).not.toContain('· valid JSON');
@@ -120,9 +120,10 @@ it('NULL: kept when nothing is typed; the NULL button turns it into an empty str
 
 it('typing replaces NULL or an expression; no NULL button for a NOT NULL column', () => {
   const { root, q, type, onApply } = mount({ value: { $expr: 'DEFAULT' }, type: 'text' });
-  expect(q('value-null')!.textContent).toBe('DEFAULT');
-  type('x');
+  expect(q('value-expr')!.textContent).toBe('DEFAULT');
   expect(q('value-null')).toBeNull();
+  type('x');
+  expect(q('value-expr')!.getAttribute('aria-pressed')).toBe('false');
   act(() => q('value-apply')!.click());
   expect(onApply).toHaveBeenCalledWith('x');
   act(() => root.unmount());
@@ -190,6 +191,47 @@ it.each([
 
 it('lineBreaks', () => {
   expect(['', 'a\nb', 'a\r\nb', 'a\r\nb\n', 'a\rb'].map(lineBreaks)).toEqual(['lf', 'lf', 'crlf', 'mixed', 'mixed']);
+});
+
+it('NULL and DEFAULT keep the typed text: turning them off brings it back', () => {
+  const { root, q, view, type, onApply } = mount({ value: { $expr: 'DEFAULT' }, type: 'text', nullable: true });
+  type('typed');
+  act(() => q('value-null')!.click());
+  expect(view().state.doc.toString()).toBe('');
+  act(() => q('value-expr')!.click());
+  expect(q('value-null')!.getAttribute('aria-pressed')).toBe('false');
+  expect(q<HTMLButtonElement>('value-apply')!.disabled).toBe(true); // DEFAULT again: no change
+  act(() => q('value-expr')!.click());
+  expect(view().state.doc.toString()).toBe('typed');
+  act(() => q('value-apply')!.click());
+  expect(onApply).toHaveBeenCalledWith('typed');
+  act(() => root.unmount());
+});
+
+it('a JSON column takes only valid JSON, also in Text mode; text and SQLite columns take anything', () => {
+  const { root, q, type, key, onApply, onClose } = mount({ value: '42', type: 'jsonb', engine: 'postgres', nullable: true });
+  const apply = () => q<HTMLButtonElement>('value-apply')!;
+  expect(q('value-mode-json')!.getAttribute('aria-pressed')).toBe('true');
+  for (const bad of ['{"a": }', ' ']) {
+    type(bad);
+    expect(apply().disabled).toBe(true);
+    key({ key: 'Enter', metaKey: true });
+  }
+  act(() => q('value-mode-text')!.click());
+  expect(apply().disabled).toBe(true);
+  expect(q('value-status')!.querySelector('.text-danger')).not.toBeNull();
+  expect(onApply).not.toHaveBeenCalled();
+  expect(onClose).not.toHaveBeenCalled();
+  act(() => q('value-null')!.click());
+  expect(apply().disabled).toBe(false);
+  act(() => root.unmount());
+
+  for (const props of [{ type: 'text', engine: 'postgres' as const }, { type: 'JSON', engine: 'sqlite' as const }]) {
+    const free = mount({ value: '{}', ...props });
+    free.type('{"a": }');
+    expect(free.q<HTMLButtonElement>('value-apply')!.disabled).toBe(false);
+    act(() => free.root.unmount());
+  }
 });
 
 it('sameCell: NULL, expressions and text', () => {

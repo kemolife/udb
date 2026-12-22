@@ -733,7 +733,7 @@ export default function DataTab({ tab, active }: { tab: TableTab; active: boolea
           referencing={referencing
             .filter((r) => r.toColumns[0] === columns[cellMenu.col].name)
             .map((r) => ({ label: `${r.from}.${r.fromColumns[0]}${r.guessed ? ' (guessed)' : ''}`, onOpen: () => openReferencing(cellMenu.row, r) }))}
-          onOpenEditor={canOpenInEditor(columnType(cellMenu.col)) ? () => openEditor(cellMenu.row, cellMenu.col) : undefined}
+          onOpenEditor={canOpenInEditor(columnType(cellMenu.col), engine) ? () => openEditor(cellMenu.row, cellMenu.col) : undefined}
           onSetNull={() => editCell(cellMenu.row, cellMenu.col, null)}
           onHideColumn={shownIdx.length > 1 ? () => setHidden([...hidden, columns[cellMenu.col].name]) : undefined}
           onDeleteRow={() => deleteRows([cellMenu.row])}
@@ -745,6 +745,7 @@ export default function DataTab({ tab, active }: { tab: TableTab; active: boolea
         <ValueEditor
           name={editorCell.column}
           type={editorCell.type}
+          engine={engine}
           value={editorCell.value}
           nullable={editorCell.nullable}
           readOnly={!editable || editorRow < 0 || getRowState(editorRow) === 'deleted'}
