@@ -106,6 +106,16 @@ impl MysqlSession {
         let statements = sqlgen::change_set_statements(Dialect::Mysql, db.as_deref(), None, table, &changes, &Default::default())?;
         let mut c = self.conn().await?;
         let mut tx = c.start_transaction(Default::default()).await?;
+        let binary: Vec<String> = tx
+            .exec(
+                format!(
+                    "SELECT COLUMN_NAME FROM information_schema.COLUMNS
+                     WHERE TABLE_SCHEMA = COALESCE(?, DATABASE()) AND TABLE_NAME = ? AND DATA_TYPE IN ({BINARY_TYPES})"
+                ),
+                (&db, table),
+            )
+            .await?;
+        refuse_binary(&changes, &binary)?;
         let mut total = 0u64;
         for st in &statements {
             let params: Vec<MyValue> = st.params.iter().map(json_to_mysql).collect();
@@ -197,6 +207,23 @@ async fn run_query(c: &mut Conn, sql: &str, max_rows: usize, killer: Option<&Mys
         while let Ok(Some(_)) = qr.next().await {}
     }
     Ok(QueryResult { columns, rows, affected_rows: None, elapsed_ms: start.elapsed().as_millis() as u64, truncated, ..Default::default() })
+}
+
+/// Column types the grid gets as a cut `0x…` preview (`is_binary` in values.rs)
+const BINARY_TYPES: &str = "'tinyblob', 'blob', 'mediumblob', 'longblob', 'binary', 'varbinary', 'bit', 'geometry', 'point', 'linestring',
+    'polygon', 'multipoint', 'multilinestring', 'multipolygon', 'geomcollection', 'geometrycollection'";
+
+/// Writing the preview of a binary value back would replace its content, and matching rows by it finds none.
+/// Only text is refused: NULL, keywords and the true / false of a BIT(1) checkbox are real values.
+fn refuse_binary(changes: &ChangeSet, binary: &[String]) -> AppResult<()> {
+    let find = |row: &RowValues| row.iter().find(|(col, v)| v.is_string() && binary.contains(col)).map(|(col, _)| col.clone());
+    if let Some(col) = changes.updates.iter().find_map(|u| find(&u.values)) {
+        return Err(AppError::msg(format!("Column \"{col}\" is binary: binary values can't be edited in the grid.")));
+    }
+    if let Some(col) = changes.updates.iter().map(|u| &u.key).chain(&changes.deletes).find_map(find) {
+        return Err(AppError::msg(format!("The key column \"{col}\" is binary: rows of this table can't be edited in the grid.")));
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -338,6 +365,41 @@ mod tests {
 
         s.execute(Some(&db), &format!("DROP TABLE {t}"), 1).await.unwrap();
         s.close().await;
+    }
+
+    /// The app only has a cut `0x…` preview of binary values: written back it would replace the content
+    #[tokio::test]
+    async fn binary_values_are_not_replaced_by_their_preview() {
+        let Some((s, db)) = session().await else { return };
+        let t = "rowline_t_binary";
+        s.execute(Some(&db), &format!(
+            "DROP TABLE IF EXISTS {t};
+             CREATE TABLE {t} (id INT PRIMARY KEY, pic LONGBLOB, raw VARBINARY(200), uid BINARY(4), place POINT, flag BIT(1), note TEXT);
+             INSERT INTO {t} VALUES (1, x'CAFE', x'00FF', x'01020304', POINT(1, 2), b'0', 'a')"
+        ), 1).await.unwrap();
+        let set = |changes: serde_json::Value| -> ChangeSet { serde_json::from_value(changes).unwrap() };
+        for col in ["pic", "raw", "uid", "place", "flag"] {
+            for database in [None, Some(db.as_str())] {
+                let changes = set(json!({ "updates": [{ "key": {"id": 1}, "values": {"note": "changed", col: "0x01"} }] }));
+                let err = s.apply_changes(database, t, changes).await.expect_err(col).to_string();
+                assert!(err.contains(col) && err.contains("binary"), "{err}");
+            }
+        }
+        let read = format!("SELECT HEX(pic), HEX(raw), HEX(uid), ST_AsText(place), flag + 0, note FROM {t}");
+        let r = s.execute(Some(&db), &read, 1).await.unwrap();
+        assert_eq!(r[0].rows[0], vec![json!("CAFE"), json!("00FF"), json!("01020304"), json!("POINT(1 2)"), json!(0), json!("a")]);
+        // NULL, text columns and the BIT(1) checkbox still work
+        let changes = set(json!({ "updates": [{ "key": {"id": 1}, "values": {"pic": null, "flag": true, "note": "0xCAFE"} }] }));
+        assert_eq!(s.apply_changes(None, t, changes).await.unwrap(), 1);
+        let r = s.execute(Some(&db), &format!("SELECT pic, flag + 0, note FROM {t}"), 1).await.unwrap();
+        assert_eq!(r[0].rows[0], vec![json!(null), json!(1), json!("0xCAFE")]);
+        // a row can't be found by the preview of a binary key: an error, not "0 rows"
+        s.execute(Some(&db), &format!("ALTER TABLE {t} DROP PRIMARY KEY, ADD PRIMARY KEY (uid)"), 1).await.unwrap();
+        for changes in [json!({ "deletes": [{ "uid": "0x01020304" }] }), json!({ "updates": [{ "key": {"uid": "0x01020304"}, "values": {"note": "x"} }] })] {
+            let err = s.apply_changes(None, t, set(changes)).await.unwrap_err().to_string();
+            assert!(err.contains("uid") && err.contains("binary"), "{err}");
+        }
+        s.execute(Some(&db), &format!("DROP TABLE {t}"), 1).await.unwrap();
     }
 
     #[tokio::test]
