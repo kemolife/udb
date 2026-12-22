@@ -90,8 +90,9 @@ export default function DataTab({ tab, active }: { tab: TableTab; active: boolea
   const [review, setReview] = useState<string[] | null>(null);
   const [saving, setSaving] = useState(false);
   const [cellMenu, setCellMenu] = useState<{ row: number; col: number; x: number; y: number } | null>(null);
-  // the cell open in the large value editor (col: index in `columns`)
-  const [editorCell, setEditorCell] = useState<{ row: number; col: number } | null>(null);
+  // the cell open in the large value editor, as it was when it opened. The row is kept by its key, not its index:
+  // a load that ends meanwhile can move it.
+  const [editorCell, setEditorCell] = useState<{ row: string | null; column: string; type: string; nullable: boolean; value: Cell } | null>(null);
   const gridRef = useRef<DataGridHandle>(null);
   const filterRef = useRef<FilterBarHandle>(null);
   const loadSeq = useRef(0);
@@ -269,6 +270,26 @@ export default function DataTab({ tab, active }: { tab: TableTab; active: boolea
     },
     [columns, loadedCount, changes.inserts, rowKey, result, engine, columnTypes],
   );
+
+  /** Names a row across reloads: its primary key, or the id of a new row. Null without a primary key (read only). */
+  const rowId = useCallback(
+    (row: number): string | null => {
+      if (row >= loadedCount) return changes.inserts[row - loadedCount]?.id ?? null;
+      const key = rowKey(row);
+      return key && rowKeyString(key);
+    },
+    [loadedCount, changes.inserts, rowKey],
+  );
+  const openEditor = (row: number, col: number) => {
+    const info = structure?.columns.find((c) => c.name === columns[col].name);
+    setEditorCell({ row: rowId(row), column: columns[col].name, type: columnType(col), nullable: !!info && info.nullable && !info.primaryKey, value: getValue(row, col) });
+  };
+  /** where the editor's row is now; -1 when it is gone */
+  const editorRow = useMemo(() => {
+    if (!editorCell || editorCell.row === null) return -1;
+    for (let r = 0; r < rowCount; r++) if (rowId(r) === editorCell.row) return r;
+    return -1;
+  }, [editorCell, rowCount, rowId]);
 
   const addRow = () => {
     if (!editable) return;
@@ -681,6 +702,7 @@ export default function DataTab({ tab, active }: { tab: TableTab; active: boolea
           editable={editable}
           engine={session.config.engine}
           onChange={(col, value) => selectedRow != null && editCell(selectedRow, col, value)}
+          onOpenEditor={(col) => selectedRow != null && openEditor(selectedRow, col)}
           isEdited={(col) => selectedRow != null && isCellEdited(selectedRow, col)}
           referencedBy={
             selectedRow != null && getRowState(selectedRow) !== 'inserted'
@@ -711,7 +733,7 @@ export default function DataTab({ tab, active }: { tab: TableTab; active: boolea
           referencing={referencing
             .filter((r) => r.toColumns[0] === columns[cellMenu.col].name)
             .map((r) => ({ label: `${r.from}.${r.fromColumns[0]}${r.guessed ? ' (guessed)' : ''}`, onOpen: () => openReferencing(cellMenu.row, r) }))}
-          onOpenEditor={canOpenInEditor(columnType(cellMenu.col)) ? () => setEditorCell({ row: cellMenu.row, col: cellMenu.col }) : undefined}
+          onOpenEditor={canOpenInEditor(columnType(cellMenu.col)) ? () => openEditor(cellMenu.row, cellMenu.col) : undefined}
           onSetNull={() => editCell(cellMenu.row, cellMenu.col, null)}
           onHideColumn={shownIdx.length > 1 ? () => setHidden([...hidden, columns[cellMenu.col].name]) : undefined}
           onDeleteRow={() => deleteRows([cellMenu.row])}
@@ -719,20 +741,18 @@ export default function DataTab({ tab, active }: { tab: TableTab; active: boolea
         />
       )}
 
-      {editorCell && columns[editorCell.col] && (() => {
-        const info = structure?.columns.find((c) => c.name === columns[editorCell.col].name);
-        return (
-          <ValueEditor
-            name={columns[editorCell.col].name}
-            type={columnType(editorCell.col)}
-            value={getValue(editorCell.row, editorCell.col)}
-            nullable={!!info && info.nullable && !info.primaryKey}
-            readOnly={!editable || getRowState(editorCell.row) === 'deleted'}
-            onApply={(cell) => editCell(editorCell.row, editorCell.col, cell)}
-            onClose={() => setEditorCell(null)}
-          />
-        );
-      })()}
+      {editorCell && (
+        <ValueEditor
+          name={editorCell.column}
+          type={editorCell.type}
+          value={editorCell.value}
+          nullable={editorCell.nullable}
+          readOnly={!editable || editorRow < 0 || getRowState(editorRow) === 'deleted'}
+          readOnlyReason={editable && editorRow < 0 ? 'This row is no longer loaded' : undefined}
+          onApply={(cell) => editCell(editorRow, columns.findIndex((c) => c.name === editorCell.column), cell)}
+          onClose={() => setEditorCell(null)}
+        />
+      )}
 
       {headerMenu && (
         <HeaderMenu

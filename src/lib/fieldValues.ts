@@ -64,6 +64,15 @@ export function sameCell(a: Cell, b: Cell): boolean {
   return String(a) === String(b);
 }
 
+/**
+ * Line breaks of a text. The value editor's text area only knows \n: 'crlf' text gets its \r\n back afterwards, and
+ * 'mixed' text (or a lone \r) must keep its \r as characters, since the breaks can't be told apart later.
+ */
+export function lineBreaks(text: string): 'lf' | 'crlf' | 'mixed' {
+  if (!text.includes('\r')) return 'lf';
+  return /[\r\n]/.test(text.replace(/\r\n/g, '')) ? 'mixed' : 'crlf';
+}
+
 /** How the value editor shows a value: JSON for JSON columns and text holding a JSON object or array. */
 export function editorMode(type: string, text: string): 'json' | 'text' {
   return /^\s*json\b/i.test(type) || prettyJson(text) !== null ? 'json' : 'text';

@@ -9,7 +9,6 @@ import { useDismiss } from '../lib/useDismiss';
 import { useApp } from '../store/app';
 import { isSqlExpr, type Cell, type Engine, type ResultColumn, type TableStructure } from '../lib/types';
 import { cx } from '../lib/ui';
-import ValueEditor from './ValueEditor';
 import type { RowState } from './DataGrid';
 import EnumMenu from './EnumMenu';
 
@@ -23,6 +22,8 @@ interface Props {
   editable: boolean;
   engine: Engine;
   onChange: (col: number, value: Cell) => void;
+  /** opens the field in the large value editor */
+  onOpenEditor: (col: number) => void;
   /** unsaved edit in this field of the selected row */
   isEdited: (col: number) => boolean;
   /** primary key text of the row, e.g. `id 91` */
@@ -35,7 +36,7 @@ interface Props {
 }
 
 /** Right panel: all fields of the selected row, editable like TablePlus. */
-export default function RowPanel({ columns, structure, row, selectedCount, getValue, rowState, editable, engine, onChange, isEdited, rowLabel, referencedBy = [] }: Props) {
+export default function RowPanel({ columns, structure, row, selectedCount, getValue, rowState, editable, engine, onChange, onOpenEditor, isEdited, rowLabel, referencedBy = [] }: Props) {
   const [filter, setFilter] = useState('');
   const info = useMemo(() => new Map(structure?.columns.map((c) => [c.name, c]) ?? []), [structure]);
   const fkColumns = useMemo(() => new Set(structure?.foreignKeys.filter((f) => f.columns.length === 1).map((f) => f.columns[0]) ?? []), [structure]);
@@ -85,6 +86,7 @@ export default function RowPanel({ columns, structure, row, selectedCount, getVa
                 value={getValue(row, i)}
                 readOnly={readOnly}
                 onCommit={(v) => onChange(i, v)}
+                onOpenEditor={() => onOpenEditor(i)}
               />
             );
           })}
@@ -127,9 +129,10 @@ interface FieldProps {
   value: Cell;
   readOnly: boolean;
   onCommit: (v: Cell) => void;
+  onOpenEditor: () => void;
 }
 
-function Field({ name, info, foreignKey, edited, engine, isNewRow, value, readOnly, onCommit }: FieldProps) {
+function Field({ name, info, foreignKey, edited, engine, isNewRow, value, readOnly, onCommit, onOpenEditor }: FieldProps) {
   const expr = isSqlExpr(value) ? value.$expr : null;
   const text = value === null || expr ? '' : String(value);
   const [draft, setDraft] = useState(text);
@@ -148,7 +151,6 @@ function Field({ name, info, foreignKey, edited, engine, isNewRow, value, readOn
   const options = readOnly || choices ? [] : valueOptions(info, engine, isNewRow, value);
   const placeholder = expr ?? (value === null ? 'null' : '');
   const canExpand = !choices && canOpenInEditor(info.type);
-  const [expanded, setExpanded] = useState(false);
 
   const choose = async (o: ValueOption) => {
     setMenu(null);
@@ -229,7 +231,7 @@ function Field({ name, info, foreignKey, edited, engine, isNewRow, value, readOn
         {canExpand && (
           <button
             className="icon-btn mt-0.5 h-6 w-6 shrink-0 opacity-0 group-hover:opacity-100 focus:opacity-100"
-            onClick={() => setExpanded(true)}
+            onClick={onOpenEditor}
             title="Open in editor"
             aria-label={`Open ${name} in editor`}
             data-testid="field-expand"
@@ -252,17 +254,6 @@ function Field({ name, info, foreignKey, edited, engine, isNewRow, value, readOn
           </button>
         )}
       </div>
-      {expanded && (
-        <ValueEditor
-          name={name}
-          type={info.type}
-          value={value}
-          nullable={info.nullable && !info.primaryKey}
-          readOnly={readOnly}
-          onApply={onCommit}
-          onClose={() => setExpanded(false)}
-        />
-      )}
       {menu &&
         createPortal(
           <div

@@ -2,7 +2,7 @@ import { EditorView } from '@codemirror/view';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
-import { jsonError, sameCell } from '../lib/fieldValues';
+import { jsonError, lineBreaks, sameCell } from '../lib/fieldValues';
 import type { Cell } from '../lib/types';
 import { useDismiss } from '../lib/useDismiss';
 import ValueEditor from './ValueEditor';
@@ -154,6 +154,42 @@ it('Escape outside the dialog closes the editor, not a popup under it', () => {
   expect(popupClose).not.toHaveBeenCalled();
   act(() => root.unmount());
   act(() => popup.unmount());
+});
+
+it('keys pressed with the focus outside the dialog do not reach the app either', () => {
+  const appKeys = vi.fn();
+  window.addEventListener('keydown', appKeys);
+  const { root } = mount({ value: 'x', type: 'text' });
+  const press = (key: string) => {
+    const e = new KeyboardEvent('keydown', { key, metaKey: true, bubbles: true, cancelable: true });
+    act(() => void document.body.dispatchEvent(e));
+    return e;
+  };
+  expect(press('r').defaultPrevented).toBe(true);
+  press('Backspace');
+  press('f');
+  expect(appKeys).not.toHaveBeenCalled();
+  act(() => root.unmount());
+  press('r');
+  expect(appKeys).toHaveBeenCalledTimes(1);
+  window.removeEventListener('keydown', appKeys);
+});
+
+it.each([
+  ['a\r\nb\r\n', 'a\r\nb\r\nX\r\nY'],
+  ['a\nb\n', 'a\nb\nX\nY'],
+  ['a\r\nb\nc\rd', 'a\r\nb\nc\rdX\nY'],
+])('keeps the line breaks of %j', (value, expected) => {
+  const { root, q, view, onApply } = mount({ value, type: 'text' });
+  expect(q<HTMLButtonElement>('value-apply')!.disabled).toBe(true);
+  act(() => view().dispatch({ changes: { from: view().state.doc.length, insert: view().state.toText('X\nY') } }));
+  act(() => q('value-apply')!.click());
+  expect(onApply).toHaveBeenCalledWith(expected);
+  act(() => root.unmount());
+});
+
+it('lineBreaks', () => {
+  expect(['', 'a\nb', 'a\r\nb', 'a\r\nb\n', 'a\rb'].map(lineBreaks)).toEqual(['lf', 'lf', 'crlf', 'mixed', 'mixed']);
 });
 
 it('sameCell: NULL, expressions and text', () => {

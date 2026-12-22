@@ -1,12 +1,13 @@
 import { json, jsonParseLinter } from '@codemirror/lang-json';
 import { linter, lintGutter } from '@codemirror/lint';
+import { EditorState } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 import CodeMirror, { type ReactCodeMirrorRef } from '@uiw/react-codemirror';
 import { X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { confirmDialog } from '../lib/api';
-import { editorMode, jsonError, prettyJson, sameCell } from '../lib/fieldValues';
+import { editorMode, jsonError, lineBreaks, prettyJson, sameCell } from '../lib/fieldValues';
 import { isSqlExpr, type Cell, type SqlExpr } from '../lib/types';
 import { cx, MOD } from '../lib/ui';
 import { useDismiss } from '../lib/useDismiss';
@@ -38,12 +39,15 @@ export default function ValueEditor({ name, type, value, nullable, readOnly, rea
   const isDark = useIsDark();
   const ref = useRef<ReactCodeMirrorRef>(null);
   const [initial] = useState(value);
-  const [text, setText] = useState(() => (specialOf(initial) ? '' : String(initial)));
+  const [breaks] = useState(() => (specialOf(initial) ? 'lf' : lineBreaks(String(initial))));
+  // CodeMirror turns every line break into \n; `output` has the value's own ones again
+  const [text, setText] = useState(() => (specialOf(initial) ? '' : breaks === 'crlf' ? String(initial).replace(/\r\n/g, '\n') : String(initial)));
+  const output = breaks === 'crlf' ? text.replace(/\n/g, '\r\n') : text;
   // shown as a pressed NULL (or DEFAULT…) button; typing, or a click on it, turns the value into the text
   const [special, setSpecial] = useState(() => specialOf(initial));
   const [mode, setMode] = useState(() => editorMode(type, text));
   const [wrap, setWrap] = useState(true);
-  const result: Cell = special ? special.cell : text;
+  const result: Cell = special ? special.cell : output;
   const dirty = !sameCell(result, initial);
   const specialLabel = special ? (special.cell === null ? 'NULL' : special.cell.$expr) : null;
   const error = mode === 'json' ? jsonError(text) : null;
@@ -68,11 +72,18 @@ export default function ValueEditor({ name, type, value, nullable, readOnly, rea
   const dialog = useRef<HTMLDivElement>(null);
   useEffect(() => {
     // ⌘↵ / ⌘S apply: capture phase, before CodeMirror inserts a blank line (or the tab saves to the database)
-    const onApplyKey = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && (e.key === 's' || e.key === 'Enter')) {
+    const onWindowKey = (e: KeyboardEvent) => {
+      const mod = e.metaKey || e.ctrlKey;
+      // some webviews reload the page on this key
+      if (mod && e.key.toLowerCase() === 'r') e.preventDefault();
+      if (mod && (e.key === 's' || e.key === 'Enter')) {
         e.preventDefault();
         e.stopPropagation();
         apply();
+      } else if (e.key !== 'Escape' && !dialog.current?.contains(e.target as Node)) {
+        // the focus is outside after a click on the header: the app's shortcuts (⌘R refresh, ⌘⌫ delete row) stay
+        // off here too. Escape goes on to useDismiss below.
+        e.stopPropagation();
       }
     };
     // Escape after CodeMirror, which closes its search panel first; nothing typed here reaches the
@@ -85,10 +96,10 @@ export default function ValueEditor({ name, type, value, nullable, readOnly, rea
       }
     };
     const el = dialog.current;
-    window.addEventListener('keydown', onApplyKey, true);
+    window.addEventListener('keydown', onWindowKey, true);
     el?.addEventListener('keydown', onDialogKey);
     return () => {
-      window.removeEventListener('keydown', onApplyKey, true);
+      window.removeEventListener('keydown', onWindowKey, true);
       el?.removeEventListener('keydown', onDialogKey);
     };
   }, [apply, cancel]);
@@ -114,8 +125,8 @@ export default function ValueEditor({ name, type, value, nullable, readOnly, rea
   }, []);
 
   const extensions = useMemo(
-    () => [...(mode === 'json' ? [json(), linter(jsonParseLinter(), { delay: 300 }), lintGutter()] : []), ...(wrap ? [EditorView.lineWrapping] : [])],
-    [mode, wrap],
+    () => [...(mode === 'json' ? [json(), linter(jsonParseLinter(), { delay: 300 }), lintGutter()] : []), ...(wrap ? [EditorView.lineWrapping] : []), ...(breaks === 'mixed' ? [EditorState.lineSeparator.of('\n')] : [])],
+    [mode, wrap, breaks],
   );
 
   const lines = text === '' ? 0 : text.split('\n').length;
@@ -194,13 +205,13 @@ export default function ValueEditor({ name, type, value, nullable, readOnly, rea
 
         <div className="flex items-center gap-3 border-t border-line px-4 py-2.5 text-[11.5px]">
           <div className="min-w-0 flex-1 truncate text-ink-3" data-testid="value-status">
-            {lines} {lines === 1 ? 'line' : 'lines'} · {text.length} {text.length === 1 ? 'character' : 'characters'}
+            {lines} {lines === 1 ? 'line' : 'lines'} · {output.length} {output.length === 1 ? 'character' : 'characters'}
             {mode === 'json' && text.trim() !== '' && (error ? <span className="ml-2 text-danger">{error}</span> : <span> · valid JSON</span>)}
           </div>
           {readOnly ? (
             <>
               <span className="text-ink-3">{readOnlyReason ?? 'Read only'}</span>
-              <button className="btn btn-primary" onClick={onClose}>
+              <button className="btn btn-primary" onClick={() => void cancel()}>
                 Close
               </button>
             </>
