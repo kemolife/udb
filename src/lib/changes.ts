@@ -1,4 +1,4 @@
-import { isSqlExpr, type Cell, type ChangeSet, type RowValues } from './types';
+import { isSqlExpr, type Cell, type ChangeSet, type Engine, type RowValues } from './types';
 
 /** Pending (unsaved) grid edits of one table. Immutable; every function returns a new object. */
 export interface Changes {
@@ -19,6 +19,16 @@ const sameValue = (a: Cell, b: Cell) => {
   if (isSqlExpr(a) || isSqlExpr(b)) return isSqlExpr(a) && isSqlExpr(b) && a.$expr === b.$expr;
   return a === b || (a != null && b != null && String(a) === String(b));
 };
+
+/**
+ * An edited value as the driver must get it. MySQL reads text sent to a BIT column as bytes ('1' is 0x31, too long
+ * for BIT(1)), so digits go as a number; ones JavaScript can't hold exactly stay text, which the save refuses.
+ */
+export function editedValue(engine: Engine, dataType: string | undefined, value: Cell): Cell {
+  if (engine !== 'mysql' || typeof value !== 'string' || !/^\s*bit\b/i.test(dataType ?? '') || !/^\s*\d+\s*$/.test(value)) return value;
+  const n = Number(value);
+  return Number.isSafeInteger(n) ? n : value;
+}
 
 export function setCell(c: Changes, key: RowValues, column: string, value: Cell, original: Cell): Changes {
   const k = rowKeyString(key);
