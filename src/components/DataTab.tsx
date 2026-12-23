@@ -4,6 +4,7 @@ import { api, confirmDialog } from '../lib/api';
 import {
   addInsert,
   countChanges,
+  editedValue,
   emptyHistory,
   pushChange,
   redo,
@@ -246,9 +247,10 @@ export default function DataTab({ tab, active }: { tab: TableTab; active: boolea
   const gridIsCellEdited = useCallback((row: number, col: number) => isCellEdited(row, shownIdx[col] ?? -1), [isCellEdited, shownIdx]);
 
   const editCell = useCallback(
-    (row: number, col: number, value: Cell) => {
+    (row: number, col: number, edited: Cell) => {
       if (row < 0 || !columns[col]) return;
       const name = columns[col].name;
+      const value = editedValue(engine, columnTypes[name] ?? columns[col].typeName, edited);
       if (row >= loadedCount) {
         const ins = changes.inserts[row - loadedCount];
         if (ins) setHistory((h) => pushChange(h, (c) => setInsertCell(c, ins.id, name, value)));
@@ -259,7 +261,7 @@ export default function DataTab({ tab, active }: { tab: TableTab; active: boolea
       const original = result!.rows[row][col];
       setHistory((h) => pushChange(h, (c) => setCell(c, key, name, value, original)));
     },
-    [columns, loadedCount, changes.inserts, rowKey, result],
+    [columns, loadedCount, changes.inserts, rowKey, result, engine, columnTypes],
   );
 
   const addRow = () => {

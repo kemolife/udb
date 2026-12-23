@@ -237,6 +237,27 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn bit_1_is_0_or_1_and_takes_numbers() {
+        let Some((s, db)) = session().await else { return };
+        let t = "rowline_t_bit";
+        s.execute(Some(&db), &format!("DROP TABLE IF EXISTS {t}; CREATE TABLE {t} (id INT PRIMARY KEY, flag BIT(1), bits BIT(8)); INSERT INTO {t} VALUES (1, b'1', b'101'), (2, b'0', b'0'), (3, NULL, NULL)"), 1)
+            .await
+            .unwrap();
+        let read = format!("SELECT flag, bits FROM {t} ORDER BY id");
+        let r = s.execute(Some(&db), &read, 10).await.unwrap();
+        assert_eq!(r[0].rows, vec![vec![json!(1), json!("0x05")], vec![json!(0), json!("0x00")], vec![json!(null), json!(null)]]);
+        let changes: ChangeSet = serde_json::from_value(json!({ "updates": [
+            { "key": {"id": 1}, "values": {"flag": 0, "bits": 6} },
+            { "key": {"id": 2}, "values": {"flag": 1} }
+        ] }))
+        .unwrap();
+        assert_eq!(s.apply_changes(None, t, changes).await.unwrap(), 2);
+        let r = s.execute(Some(&db), &read, 10).await.unwrap();
+        assert_eq!(r[0].rows[..2], [vec![json!(0), json!("0x06")], vec![json!(1), json!("0x00")]]);
+        s.execute(Some(&db), &format!("DROP TABLE {t}"), 1).await.unwrap();
+    }
+
+    #[tokio::test]
     async fn read_only_transaction_blocks_writes() {
         let Some((s, db)) = session().await else { return };
         s.execute(Some(&db), "DROP TABLE IF EXISTS rowline_ro_test; CREATE TABLE rowline_ro_test (id INT PRIMARY KEY); INSERT INTO rowline_ro_test VALUES (1)", 10)

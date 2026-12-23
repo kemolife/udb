@@ -81,6 +81,10 @@ pub(super) fn mysql_to_json(v: &MyValue, col: &Column) -> Value {
         MyValue::Float(f) => serde_json::Number::from_f64(*f as f64).map(Value::Number).unwrap_or(Value::Null),
         MyValue::Double(f) => serde_json::Number::from_f64(*f).map(Value::Number).unwrap_or(Value::Null),
         MyValue::Bytes(b) => {
+            // BIT(1) is a yes/no value: 0 or 1, like TINYINT(1). Longer BIT values are bytes.
+            if col.column_type() == MYSQL_TYPE_BIT && col.column_length() == 1 {
+                return Value::from(b.iter().any(|&x| x != 0) as i64);
+            }
             if is_binary(col) {
                 return Value::String(blob_preview(b));
             }

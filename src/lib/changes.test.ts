@@ -12,8 +12,8 @@ import {
   setInsertCell,
   toChangeSet,
   toggleDelete,
-  undo,
-} from './changes';
+  undo, editedValue } from './changes';
+import type { Cell } from './types';
 
 const key1 = { id: 1 };
 const key2 = { id: 2 };
@@ -84,5 +84,17 @@ describe('undo / redo', () => {
     expect(h.present.updates[rowKeyString(key1)].values.name).toBe('B');
     h = pushChange(h, (c) => toggleDelete(c, key2));
     expect(h.future).toHaveLength(0);
+  });
+});
+
+describe('editedValue', () => {
+  it('MySQL BIT columns get digits as a number, everything else stays as it was typed', () => {
+    expect(editedValue('mysql', 'bit(1)', '1')).toBe(1);
+    expect(editedValue('mysql', 'BIT(8)', ' 05 ')).toBe(5);
+    for (const v of ['', '0x05', '1.5', '18446744073709551615', null, 1, { $expr: 'DEFAULT' }] as Cell[]) expect(editedValue('mysql', 'bit(64)', v)).toEqual(v);
+    expect(editedValue('mysql', 'tinyint(1)', '1')).toBe('1');
+    expect(editedValue('mysql', undefined, '1')).toBe('1');
+    // a Postgres bit string is text: '0101' is not 101
+    expect(editedValue('postgres', 'bit(4)', '0101')).toBe('0101');
   });
 });
