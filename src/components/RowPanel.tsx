@@ -1,10 +1,10 @@
-import { KeyRound, Link2, MoreHorizontal, Search } from 'lucide-react';
+import { KeyRound, Link2, Maximize2, MoreHorizontal, Search } from 'lucide-react';
 import { ResizeHandle, usePanelWidth } from '../lib/panelWidth';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { pickTextFileContent } from '../lib/api';
 import { enumChoices } from '../lib/columns';
-import { prettyJson, specialCell, specialOf, specialValues, valueOptions, type FieldInfo, type ValueOption } from '../lib/fieldValues';
+import { canOpenInEditor, prettyJson, specialCell, specialOf, specialValues, valueOptions, type FieldInfo, type ValueOption } from '../lib/fieldValues';
 import { useDismiss } from '../lib/useDismiss';
 import { useApp } from '../store/app';
 import { isSqlExpr, type Cell, type Engine, type ResultColumn, type TableStructure } from '../lib/types';
@@ -22,6 +22,8 @@ interface Props {
   editable: boolean;
   engine: Engine;
   onChange: (col: number, value: Cell) => void;
+  /** opens the field in the large value editor */
+  onOpenEditor: (col: number) => void;
   /** unsaved edit in this field of the selected row */
   isEdited: (col: number) => boolean;
   /** primary key text of the row, e.g. `id 91` */
@@ -34,7 +36,7 @@ interface Props {
 }
 
 /** Right panel: all fields of the selected row, editable like TablePlus. */
-export default function RowPanel({ columns, structure, row, selectedCount, getValue, rowState, editable, engine, onChange, isEdited, rowLabel, referencedBy = [] }: Props) {
+export default function RowPanel({ columns, structure, row, selectedCount, getValue, rowState, editable, engine, onChange, onOpenEditor, isEdited, rowLabel, referencedBy = [] }: Props) {
   const [filter, setFilter] = useState('');
   const info = useMemo(() => new Map(structure?.columns.map((c) => [c.name, c]) ?? []), [structure]);
   const fkColumns = useMemo(() => new Set(structure?.foreignKeys.filter((f) => f.columns.length === 1).map((f) => f.columns[0]) ?? []), [structure]);
@@ -84,6 +86,7 @@ export default function RowPanel({ columns, structure, row, selectedCount, getVa
                 value={getValue(row, i)}
                 readOnly={readOnly}
                 onCommit={(v) => onChange(i, v)}
+                onOpenEditor={() => onOpenEditor(i)}
               />
             );
           })}
@@ -126,9 +129,10 @@ interface FieldProps {
   value: Cell;
   readOnly: boolean;
   onCommit: (v: Cell) => void;
+  onOpenEditor: () => void;
 }
 
-function Field({ name, info, foreignKey, edited, engine, isNewRow, value, readOnly, onCommit }: FieldProps) {
+function Field({ name, info, foreignKey, edited, engine, isNewRow, value, readOnly, onCommit, onOpenEditor }: FieldProps) {
   const expr = isSqlExpr(value) ? value.$expr : null;
   const text = value === null || expr ? '' : String(value);
   const [draft, setDraft] = useState(text);
@@ -146,6 +150,7 @@ function Field({ name, info, foreignKey, edited, engine, isNewRow, value, readOn
   const choices = readOnly ? null : enumChoices(info.type);
   const options = readOnly || choices ? [] : valueOptions(info, engine, isNewRow, value);
   const placeholder = expr ?? (value === null ? 'null' : '');
+  const canExpand = !choices && canOpenInEditor(info.type, engine);
 
   const choose = async (o: ValueOption) => {
     setMenu(null);
@@ -222,6 +227,17 @@ function Field({ name, info, foreignKey, edited, engine, isNewRow, value, readOn
               if (e.key === 'Escape') setDraft(text);
             }}
           />
+        )}
+        {canExpand && (
+          <button
+            className="icon-btn mt-0.5 h-6 w-6 shrink-0 opacity-0 group-hover:opacity-100 focus:opacity-100"
+            onClick={onOpenEditor}
+            title="Open in editor"
+            aria-label={`Open ${name} in editor`}
+            data-testid="field-expand"
+          >
+            <Maximize2 size={12} />
+          </button>
         )}
         {options.length > 0 && (
           <button

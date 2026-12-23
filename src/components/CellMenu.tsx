@@ -1,4 +1,4 @@
-import { useRef } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ruleForValue, type FilterRule } from '../lib/filters';
 import { type Cell, type RowValues } from '../lib/types';
@@ -18,6 +18,8 @@ interface Props {
   onOpenRelated: (sameTab: boolean) => void;
   /** tables whose rows point to this value: open them filtered */
   referencing?: { label: string; onOpen: () => void }[];
+  /** open the value in the large editor (undefined: the column is not text or JSON) */
+  onOpenEditor?: () => void;
   onSetNull: () => void;
   onDeleteRow: () => void;
   /** hide this column in the grid (undefined: it is the last one shown) */
@@ -25,7 +27,7 @@ interface Props {
   onClose: () => void;
 }
 
-export default function CellMenu({ x, y, column, value, row, editable, foreignKey, onFilter, onOpenRelated, referencing = [], onSetNull, onDeleteRow, onHideColumn, onClose }: Props) {
+export default function CellMenu({ x, y, column, value, row, editable, foreignKey, onFilter, onOpenRelated, referencing = [], onOpenEditor, onSetNull, onDeleteRow, onHideColumn, onClose }: Props) {
   const ref = useRef<HTMLDivElement>(null);
   useDismiss(ref, onClose);
   const related = foreignKey && value !== null;
@@ -36,9 +38,11 @@ export default function CellMenu({ x, y, column, value, row, editable, foreignKe
     : [];
   const refs = value === null ? [] : referencing;
   const refItems: Item[] = refs.length ? [...refs.slice(0, 10).map((r): Item => [`Rows in ${r.label}`, r.onOpen]), null] : [];
+  const editorItems: Item[] = onOpenEditor ? [['Open in editor…', onOpenEditor], null] : [];
   const items: Item[] = [
     ...relatedItems,
     ...refItems,
+    ...editorItems,
     ['Copy value', () => navigator.clipboard?.writeText(value === null ? '' : formatCell(value))],
     ['Copy row as JSON', () => navigator.clipboard?.writeText(JSON.stringify(row, null, 2))],
     null,
@@ -51,9 +55,13 @@ export default function CellMenu({ x, y, column, value, row, editable, foreignKe
     ['Delete row', onDeleteRow, !editable],
   ];
 
-  // keep the menu inside the window
+  // keep the menu inside the window: measured once it renders, before it is painted
   const left = Math.min(x, window.innerWidth - 260);
-  const top = Math.max(8, Math.min(y, window.innerHeight - (related ? 370 : 300) - Math.min(refs.length, 10) * 30));
+  const [top, setTop] = useState(y);
+  useLayoutEffect(() => {
+    const height = ref.current?.offsetHeight ?? 0;
+    setTop(Math.max(8, Math.min(y, window.innerHeight - height - 8)));
+  }, [y]);
 
   return createPortal(
     <div ref={ref} className="fade-in fixed z-50 w-60 rounded-lg border border-line-strong bg-surface-2 p-1 text-[12.5px] shadow-[var(--shadow)]" style={{ left, top }} data-testid="cell-menu">

@@ -1,7 +1,7 @@
 //! SQL text generation. Identifiers are quoted per dialect, values are always bound parameters.
 
 use crate::error::{AppError, AppResult};
-use crate::model::{ChangeSet, PageRequest, RowValues, SqlStatement};
+use crate::model::{ChangeSet, PageRequest, RowUpdate, RowValues, SqlStatement};
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -198,6 +198,23 @@ fn key_condition(key: &RowValues, marks: &mut Marks, params: &mut Vec<Value>) ->
         }
     }
     Ok(parts.join(" AND "))
+}
+
+/// SQLite: which of the columns an update writes text or numbers to hold a blob in that row now, as one 0/1 each.
+/// Any SQLite column can hold a blob whatever its declared type, so only the row itself can tell.
+/// `None` when the update only sets NULL or keywords.
+pub fn sqlite_blob_check(table: &str, upd: &RowUpdate) -> AppResult<Option<(Vec<String>, SqlStatement)>> {
+    let dialect = Dialect::Sqlite;
+    let cols: Vec<String> = upd.values.iter().filter(|(_, v)| !v.is_null() && !v.is_object()).map(|(c, _)| c.clone()).collect();
+    if cols.is_empty() {
+        return Ok(None);
+    }
+    let types = HashMap::new();
+    let mut params = Vec::new();
+    let cond = key_condition(&upd.key, &mut Marks::new(dialect, &types), &mut params)?;
+    let checks: Vec<String> = cols.iter().map(|c| format!("typeof({}) = 'blob'", dialect.quote_ident(c))).collect();
+    let sql = format!("SELECT {} FROM {} WHERE {cond}", checks.join(", "), dialect.qualified_in(None, None, table));
+    Ok(Some((cols, SqlStatement { sql, params })))
 }
 
 /// Values the grid may set that are SQL keywords, not data: `{"$expr": "DEFAULT"}` etc.

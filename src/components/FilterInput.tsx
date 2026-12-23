@@ -7,7 +7,7 @@ import CodeMirror, { type ReactCodeMirrorRef } from '@uiw/react-codemirror';
 import { forwardRef, useImperativeHandle, useMemo, useRef } from 'react';
 import { filterCompletionSource, filterCompletions, type FilterColumn } from '../lib/filterComplete';
 import type { Engine } from '../lib/types';
-import { useApp } from '../store/app';
+import { useIsDark } from '../lib/useIsDark';
 
 export interface FilterInputHandle {
   focus: () => void;
@@ -26,7 +26,6 @@ interface Props {
 /** One-line SQL editor for the WHERE filter, with column / operator / function suggestions. */
 const FilterInput = forwardRef<FilterInputHandle, Props>(function FilterInput({ value, onChange, onSubmit, onClear, columns, engine, placeholder }, ref) {
   const editorRef = useRef<ReactCodeMirrorRef>(null);
-  const themeMode = useApp((s) => s.theme);
   useImperativeHandle(ref, () => ({ focus: () => editorRef.current?.view?.focus() }), []);
 
   // handlers and options change often; the extensions read them through refs so the editor is not rebuilt
@@ -36,7 +35,7 @@ const FilterInput = forwardRef<FilterInputHandle, Props>(function FilterInput({ 
   const options = useMemo(() => filterCompletions(columns, engine), [columns, engine]);
   latest.current.options = options;
 
-  const isDark = themeMode === 'system' ? (window.matchMedia?.('(prefers-color-scheme: dark)').matches ?? false) : themeMode === 'dark';
+  const isDark = useIsDark();
 
   const extensions = useMemo(
     () => [

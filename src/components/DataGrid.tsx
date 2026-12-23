@@ -12,12 +12,13 @@ import {
   type Item,
   type Theme,
 } from '@glideapps/glide-data-grid';
-import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
+import { forwardRef, useCallback, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { boolValue, weekdayName, type ColumnMeta } from '../lib/columns';
 import { specialValues } from '../lib/fieldValues';
 import { isSqlExpr, type Cell, type Engine, type ResultColumn, type SortSpec } from '../lib/types';
 import { cellStats, formatCell, formatNumber, withAlpha } from '../lib/ui';
 import { useApp } from '../store/app';
+import { useIsDark } from '../lib/useIsDark';
 import { CHEVRON_W, GridRowsVersion, enumCellRenderer, isEnumCell, onChevron, type EnumCell } from './enumCell';
 
 export type RowState = 'edited' | 'inserted' | 'deleted' | null;
@@ -83,14 +84,7 @@ interface Palette {
 function useThemeKey() {
   const mode = useApp((s) => s.theme);
   const style = useApp((s) => s.colorStyle);
-  const [systemDark, setSystemDark] = useState(() => window.matchMedia?.('(prefers-color-scheme: dark)').matches ?? false);
-  useEffect(() => {
-    const mq = window.matchMedia?.('(prefers-color-scheme: dark)');
-    const fn = (e: MediaQueryListEvent) => setSystemDark(e.matches);
-    mq?.addEventListener('change', fn);
-    return () => mq?.removeEventListener('change', fn);
-  }, []);
-  return `${mode}-${style}-${systemDark}`;
+  return `${mode}-${style}-${useIsDark()}`;
 }
 
 function useGridTheme(themeKey: string): { theme: Partial<Theme>; palette: Palette } {

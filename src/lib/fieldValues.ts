@@ -1,3 +1,5 @@
+import { enumChoices } from './columns';
+import { ENGINE_TYPES } from './engineTypes';
 import { isSqlExpr, type Cell, type Engine, type SqlKeyword } from './types';
 
 /** One entry of the value menu next to a field in the row panel */
@@ -35,14 +37,100 @@ export function isTextLike(type: string): boolean {
   return !NUMERIC.test(t) && !nowKeyword(t) && !t.startsWith('year');
 }
 
+/** Valid JSON with new whitespace only: numbers (big IDs, `1.0`), repeated keys and escapes stay as they are written. */
+function indentJson(s: string): string {
+  const out: string[] = [];
+  let depth = 0;
+  const newLine = () => out.push('\n', '  '.repeat(depth));
+  const isSpace = (c: string) => c === ' ' || c === '\n' || c === '\r' || c === '\t';
+  for (let i = 0; i < s.length; ) {
+    const c = s[i];
+    let end = i + 1;
+    if (isSpace(c)) {
+      i = end;
+      continue;
+    }
+    if (c === '"') {
+      while (s[end] !== '"') end += s[end] === '\\' ? 2 : 1;
+      end++;
+      out.push(s.slice(i, end));
+    } else if (c === '{' || c === '[') {
+      while (isSpace(s[end])) end++;
+      if (s[end] === '}' || s[end] === ']') out.push(c, s[end++]);
+      else {
+        out.push(c);
+        depth++;
+        newLine();
+      }
+    } else if (c === '}' || c === ']') {
+      depth--;
+      newLine();
+      out.push(c);
+    } else if (c === ',') {
+      out.push(c);
+      newLine();
+    } else if (c === ':') out.push(': ');
+    else {
+      while (end < s.length && !isSpace(s[end]) && !',}]'.includes(s[end])) end++;
+      out.push(s.slice(i, end));
+    }
+    i = end;
+  }
+  return out.join('');
+}
+
+/** Whether `text` looks like a JSON object or array (it may still be invalid) */
+export const isJsonContainer = (text: string): boolean => /^\s*[{[]/.test(text);
+
 /** `text` formatted as indented JSON, or null when it is not a JSON object or array. */
 export function prettyJson(text: string): string | null {
-  const s = text.trim();
-  if (!(s.startsWith('{') || s.startsWith('['))) return null;
+  return isJsonContainer(text) && jsonError(text) === null ? indentJson(text) : null;
+}
+
+/** Columns whose values reach the app as a hex preview, not their content: never edited as text. */
+export function isBinaryType(type: string, engine: Engine): boolean {
+  return ENGINE_TYPES[engine].binary.test(type);
+}
+
+/** JSON columns whose database refuses invalid JSON */
+export function needsValidJson(type: string, engine: Engine): boolean {
+  return ENGINE_TYPES[engine].checksJson && ENGINE_TYPES[engine].json.test(type);
+}
+
+/** Columns the value editor opens: text and JSON. ENUM and SET pick from a menu, and binary values are only a hex preview. */
+export function canOpenInEditor(type: string, engine: Engine): boolean {
+  return !enumChoices(type) && isTextLike(type) && !isBinaryType(type, engine);
+}
+
+/** Whether two cells hold the same value: NULL only equals NULL, an SQL expression only the same expression. */
+export function sameCell(a: Cell, b: Cell): boolean {
+  if (a === null || b === null) return a === b;
+  if (isSqlExpr(a) || isSqlExpr(b)) return isSqlExpr(a) && isSqlExpr(b) && a.$expr === b.$expr;
+  return String(a) === String(b);
+}
+
+/**
+ * Line breaks of a text. The value editor's text area only knows \n: 'crlf' text gets its \r\n back afterwards, and
+ * 'mixed' text (or a lone \r) must keep its \r as characters, since the breaks can't be told apart later.
+ */
+export function lineBreaks(text: string): 'lf' | 'crlf' | 'mixed' {
+  if (!text.includes('\r')) return 'lf';
+  return /[\r\n]/.test(text.replace(/\r\n/g, '')) ? 'mixed' : 'crlf';
+}
+
+/** How the value editor shows a value: JSON for JSON columns and text holding a JSON object or array. */
+export function editorMode(type: string, text: string, engine: Engine): 'json' | 'text' {
+  return ENGINE_TYPES[engine].json.test(type) || (isJsonContainer(text) && jsonError(text) === null) ? 'json' : 'text';
+}
+
+/** The JSON.parse error of `text`, or null when it parses (or is empty). */
+export function jsonError(text: string): string | null {
+  if (!text.trim()) return null;
   try {
-    return JSON.stringify(JSON.parse(s), null, 2);
-  } catch {
+    JSON.parse(text);
     return null;
+  } catch (e) {
+    return (e as Error).message;
   }
 }
 
@@ -56,7 +144,8 @@ export function valueOptions(field: FieldInfo, engine: Engine, isNewRow: boolean
   if (isTextLike(field.type)) out.push({ kind: 'empty' });
   const now = nowKeyword(field.type);
   if (now) out.push({ kind: 'now', keyword: now });
-  if (typeof value === 'string' && prettyJson(value) !== null && prettyJson(value) !== value) out.push({ kind: 'pretty' });
+  const pretty = typeof value === 'string' ? prettyJson(value) : null;
+  if (pretty !== null && pretty !== value) out.push({ kind: 'pretty' });
   if (isTextLike(field.type)) out.push({ kind: 'file' });
   return out;
 }
