@@ -2,7 +2,7 @@ import { installCli } from '../lib/cliInstall';
 import { ArrowLeft, ChevronRight, Database, FolderInput, FolderPlus, Loader2, MoreHorizontal, Pencil, Plus, Search, ShieldAlert, Trash2, Terminal } from 'lucide-react';
 import { tlsWarning } from '../lib/tls';
 import { defaultPort, engineLabel } from '../lib/engine';
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import AppearanceSwitches from './Appearance';
 import { useDismiss } from '../lib/useDismiss';
@@ -86,18 +86,22 @@ export default function StartScreen({ embedded = false }: { embedded?: boolean }
   const projectOrder = useApp((s) => s.projectOrder);
   const connectionOrder = useApp((s) => s.connectionOrder);
   // grouped by project: the one set on the connection, or a guess from names and databases; saved projects show even when empty.
-  // In the order the user dragged them into, the others A–Z after them.
+  // In the order the user dragged them into. Ordered before the search filters: a hidden item keeps its place.
+  const allGroups = useMemo(
+    () =>
+      orderProjects(withEmptyProjects(groupByProject(connections.map((c) => ({ c, group: projects.get(c.id)?.name ?? null }))), savedProjects), projectOrder).map((g) => ({
+        group: g.group,
+        items: orderConnections(g.items.map(({ c }) => c), connectionOrder),
+      })),
+    [connections, projects, savedProjects, projectOrder, connectionOrder],
+  );
   const groups = useMemo(() => {
     const q = query.trim().toLowerCase();
-    const byProject = groupByProject(filtered.map((c) => ({ c, group: projects.get(c.id)?.name ?? null })));
+    if (!q) return allGroups;
+    const found = new Set(filtered.map((c) => c.id));
     // while searching, an empty project shows only when its name matches
-    return orderProjects(withEmptyProjects(byProject, savedProjects.filter((n) => !q || n.toLowerCase().includes(q))), projectOrder);
-  }, [filtered, projects, savedProjects, query, projectOrder]);
-  // every group, search or not: a drag reorders the whole list, also while the search shows only part of it
-  const allGroups = useMemo(
-    () => orderProjects(withEmptyProjects(groupByProject(connections.map((c) => ({ c, group: projects.get(c.id)?.name ?? null }))), savedProjects), projectOrder),
-    [connections, projects, savedProjects, projectOrder],
-  );
+    return allGroups.map((g) => ({ ...g, items: g.items.filter((c) => found.has(c.id)) })).filter((g) => g.items.length > 0 || g.group?.toLowerCase().includes(q));
+  }, [allGroups, filtered, query]);
   // a project or connection being dragged: mouse events, because the window's file drop handler takes HTML drag and drop
   const [drag, setDrag] = useState<CardDrag | null>(null);
   const scroller = useRef<HTMLDivElement>(null);
@@ -123,49 +127,82 @@ export default function StartScreen({ embedded = false }: { embedded?: boolean }
     if (row || project === from || sameProject(project, from)) return null;
     return { kind: 'into', project };
   };
+  /** ends the drag in progress without a drop */
+  const cancelDrag = useRef<(() => void) | null>(null);
+  useEffect(() => () => cancelDrag.current?.(), []);
   const startDrag = (kind: CardDrag['kind'], id: string, label: string, e: React.MouseEvent) => {
     if (e.button !== 0 || (e.target as Element).closest('button, input, textarea, a')) return;
-    const sx = e.clientX;
-    const sy = e.clientY;
+    cancelDrag.current?.();
+    let x = e.clientX;
+    let y = e.clientY;
+    const [sx, sy] = [x, y];
     let moved = false;
+    let frame = 0;
     let target: DropTarget | null = null;
+    const update = () => {
+      target = dropTarget(kind, id, x, y);
+      setDrag({ kind, id, label, x, y, target });
+    };
+    // near the top or bottom edge the list scrolls, also while the pointer holds still
+    const scroll = () => {
+      frame = requestAnimationFrame(scroll);
+      const list = scroller.current;
+      const box = list?.getBoundingClientRect();
+      if (!list || !box) return;
+      const step = y < box.top + 40 ? -8 : y > box.bottom - 40 ? 8 : 0;
+      const was = list.scrollTop;
+      if (step) list.scrollTop += step;
+      // another row is under the pointer now
+      if (list.scrollTop !== was) update();
+    };
     const onMove = (ev: MouseEvent) => {
-      if (!moved && Math.hypot(ev.clientX - sx, ev.clientY - sy) < 5) return;
+      // the button was released where the window did not see it
+      if (ev.buttons === 0) return end();
+      x = ev.clientX;
+      y = ev.clientY;
       if (!moved) {
+        if (Math.hypot(x - sx, y - sy) < 5) return;
         moved = true;
         document.body.style.userSelect = 'none';
         window.getSelection()?.removeAllRanges();
+        frame = requestAnimationFrame(scroll);
       }
-      // near the top or bottom edge, the list scrolls
-      const list = scroller.current;
-      const box = list?.getBoundingClientRect();
-      if (list && box) {
-        if (ev.clientY < box.top + 40) list.scrollTop -= 12;
-        else if (ev.clientY > box.bottom - 40) list.scrollTop += 12;
-      }
-      target = dropTarget(kind, id, ev.clientX, ev.clientY);
-      setDrag({ kind, id, label, x: ev.clientX, y: ev.clientY, target });
+      update();
     };
-    const onUp = () => {
+    /** every way a drag ends goes through here: a drop, Escape, another app, a missed release, the screen closing */
+    const end = () => {
       window.removeEventListener('mousemove', onMove);
       window.removeEventListener('mouseup', onUp);
+      window.removeEventListener('blur', cancel);
+      window.removeEventListener('keydown', onKey, true);
+      cancelAnimationFrame(frame);
+      if (moved) document.body.style.userSelect = '';
+      cancelDrag.current = null;
       setDrag(null);
+    };
+    const cancel = () => {
+      end();
+      if (moved) swallowNextRelease();
+    };
+    const onKey = (ev: KeyboardEvent) => {
+      if (ev.key !== 'Escape' || !moved) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      cancel();
+    };
+    const onUp = () => {
+      end();
       if (!moved) return;
-      document.body.style.userSelect = '';
-      // the click that ends a drag does not fold the project
-      const swallow = (ev: MouseEvent) => {
-        ev.stopPropagation();
-        ev.preventDefault();
-      };
-      window.addEventListener('click', swallow, { capture: true, once: true });
-      setTimeout(() => window.removeEventListener('click', swallow, { capture: true }), 0);
-      const t = target as DropTarget | null;
-      if (t?.kind === 'project') moveProject(id, t.name, t.before);
-      else if (t?.kind === 'row') void moveConnection(id, t.id, t.before);
-      else if (t?.kind === 'into') void useApp.getState().setProject([id], t.project);
+      swallowClick();
+      if (target?.kind === 'project') moveProject(id, target.name, target.before);
+      else if (target?.kind === 'row') void moveConnection(id, target.id, target.before);
+      else if (target?.kind === 'into') void useApp.getState().setProject([id], target.project);
     };
     window.addEventListener('mousemove', onMove);
     window.addEventListener('mouseup', onUp);
+    window.addEventListener('blur', cancel);
+    window.addEventListener('keydown', onKey, true);
+    cancelDrag.current = end;
   };
   const moveProject = (name: string, target: string, before: boolean) =>
     useApp.getState().setProjectOrder(moveNextTo(allGroups.flatMap((g) => (g.group ? [g.group] : [])), name, target, before));
@@ -173,9 +210,12 @@ export default function StartScreen({ embedded = false }: { embedded?: boolean }
   const moveConnection = async (id: string, target: string, before: boolean) => {
     const to = projects.get(target)?.name ?? null;
     const from = projects.get(id)?.name ?? null;
-    if (!(to === from || sameProject(to, from))) await useApp.getState().setProject([id], to);
-    const ids = allGroups.flatMap((g) => orderConnections(g.items.map(({ c }) => c), connectionOrder).map((c) => c.id));
-    useApp.getState().setConnectionOrder(moveNextTo(ids, id, target, before));
+    if (!(to === from || sameProject(to, from)) && !(await useApp.getState().setProject([id], to))) return;
+    // only this project's order is saved: the connections of the others keep their default places
+    const inProject = allGroups.find((g) => g.items.some((c) => c.id === target))?.items.map((c) => c.id) ?? [];
+    const list = moveNextTo([...inProject.filter((c) => c !== id), id], id, target, before);
+    const { connectionOrder: saved, setConnectionOrder } = useApp.getState();
+    setConnectionOrder([...saved.filter((c) => !list.includes(c)), ...list]);
   };
   const lastUsed = useApp((s) => s.lastUsed);
   // the most recently opened connection gets the dark Connect button
@@ -300,8 +340,8 @@ export default function StartScreen({ embedded = false }: { embedded?: boolean }
                 <ProjectCard
                   key={g.group ?? ''}
                   name={g.group}
-                  auto={!!g.group && g.items.length > 0 && g.items.every(({ c }) => !c.group?.trim())}
-                  items={g.items.map(({ c }) => c)}
+                  auto={!!g.group && g.items.length > 0 && g.items.every((c) => !c.group?.trim())}
+                  items={g.items}
                   open={!!query.trim() || !closed[g.group ?? '']}
                   onToggle={() => toggleGroup(g.group ?? '')}
                   recentId={recentId}
@@ -311,7 +351,6 @@ export default function StartScreen({ embedded = false }: { embedded?: boolean }
                   onDelete={remove}
                   drag={drag}
                   onStartDrag={startDrag}
-                  connectionOrder={connectionOrder}
                   onAddConnection={g.group ? () => newConnection(g.group!) : undefined}
                   showUngroupedHint={!g.group && groups.length > 1}
                 />
@@ -357,7 +396,6 @@ function ProjectCard({
   onDelete,
   drag,
   onStartDrag,
-  connectionOrder,
   onAddConnection,
   showUngroupedHint,
 }: {
@@ -375,7 +413,6 @@ function ProjectCard({
   /** the project or connection being dragged on the start screen, and where it would land */
   drag: CardDrag | null;
   onStartDrag: (kind: CardDrag['kind'], id: string, label: string, e: React.MouseEvent) => void;
-  connectionOrder: string[];
   /** new connection in this project */
   onAddConnection?: () => void;
   showUngroupedHint: boolean;
@@ -396,7 +433,6 @@ function ProjectCard({
   const projectMark = target?.kind === 'project' && sameProject(target.name, name) ? (target.before ? 'before' : 'after') : null;
   const rowMark = target?.kind === 'row' ? target : null;
   const over = target?.kind === 'into' && target.project === name;
-  const sorted = orderConnections(items, connectionOrder);
   const counts = new Map<string, number>();
   for (const c of items) counts.set(c.environment, (counts.get(c.environment) ?? 0) + 1);
   const color = name ? projectColor(name) : null;
@@ -424,7 +460,7 @@ function ProjectCard({
       data-drop={projectMark ?? undefined}
     >
       <div
-        className={cx('flex cursor-default items-center gap-3 bg-surface-2/50 px-4 py-2.5 hover:bg-surface-2', open && 'border-b border-line', drag?.kind === 'project' && sameProject(drag.id, name) && 'opacity-50')}
+        className={cx('flex items-center gap-3 bg-surface-2/50 px-4 py-2.5 hover:bg-surface-2', !name ? 'cursor-default' : drag ? 'cursor-grabbing' : 'cursor-grab', open && 'border-b border-line', drag?.kind === 'project' && sameProject(drag.id, name) && 'opacity-50')}
         onClick={onToggle}
         data-testid="project-header"
         onMouseDown={name && renaming === null ? (e) => onStartDrag('project', name, name, e) : undefined}
@@ -553,7 +589,7 @@ function ProjectCard({
       </div>
       {open && (
         <div>
-          {sorted.map((c, i) => {
+          {items.map((c, i) => {
             const parts = connectionParts(c);
             const recent = c.id === recentId;
             return (
@@ -563,10 +599,12 @@ function ProjectCard({
                 tabIndex={0}
                 onMouseDown={(e) => onStartDrag('connection', c.id, c.name, e)}
                 data-connection-id={c.id}
+                title="Drag to change the order, or into another project"
                 data-drop={rowMark?.id === c.id ? (rowMark.before ? 'before' : 'after') : undefined}
                 data-testid="connection-card"
                 className={cx(
-                  'group relative grid cursor-default grid-cols-[32px_minmax(0,1fr)_auto_auto] items-center gap-3.5 py-3 pl-11 pr-4 hover:bg-surface-2/50',
+                  'group relative grid grid-cols-[32px_minmax(0,1fr)_auto_auto] items-center gap-3.5 py-3 pl-11 pr-4 hover:bg-surface-2/50',
+                  drag ? 'cursor-grabbing' : 'cursor-grab',
                   i > 0 && 'border-t border-line',
                   (connecting === c.id || (drag?.kind === 'connection' && drag.id === c.id)) && 'opacity-50',
                 )}
@@ -655,6 +693,30 @@ function ProjectCard({
       )}
     </section>
   );
+}
+
+/** The click that ends a drag does not fold the project under the pointer. */
+function swallowClick() {
+  const swallow = (e: MouseEvent) => {
+    e.stopPropagation();
+    e.preventDefault();
+  };
+  window.addEventListener('click', swallow, { capture: true, once: true });
+  setTimeout(() => window.removeEventListener('click', swallow, { capture: true }), 0);
+}
+
+/** A drag was cancelled with the button still down: its release is not a click either. A new press comes too late for that. */
+function swallowNextRelease() {
+  const off = () => {
+    window.removeEventListener('mouseup', onUp);
+    window.removeEventListener('mousedown', off, true);
+  };
+  const onUp = () => {
+    off();
+    swallowClick();
+  };
+  window.addEventListener('mouseup', onUp);
+  window.addEventListener('mousedown', off, true);
 }
 
 /** Where a dragged project or connection would land: next to a project, next to a connection, or into a project */

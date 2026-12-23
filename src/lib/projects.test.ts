@@ -104,8 +104,10 @@ describe('projects', () => {
     expect(allProjectNames(['Zed', 'Shop'], connections)).toEqual(['2solar', 'Shop', 'Zed']);
   });
 
-  it('orders by the list the user dragged into; the rest after, in their default order', () => {
-    expect(applyOrder(['a', 'b', 'c', 'd'], ['c', 'a'], (x) => x)).toEqual(['c', 'a', 'b', 'd']);
+  it('orders by the list the user dragged into; the others after their neighbour in the default order', () => {
+    expect(applyOrder(['a', 'b', 'c', 'd'], ['c', 'a'], (x) => x)).toEqual(['c', 'd', 'a', 'b']);
+    // nothing before it: first
+    expect(applyOrder(['a', 'b', 'c'], ['c', 'b', 'gone', 'c'], (x) => x)).toEqual(['a', 'c', 'b']);
     expect(applyOrder(['a', 'b'], [], (x) => x)).toEqual(['a', 'b']);
   });
 
@@ -114,11 +116,11 @@ describe('projects', () => {
     expect(orderProjects(groups, ['gamma', 'ALPHA']).map((g) => g.group)).toEqual(['Gamma', 'Alpha', 'Beta', null]);
   });
 
-  it('orders connections by the list, the others production first, then by name', () => {
+  it('orders connections by the list; new production ones are not put below it', () => {
     const c = (id: string, environment: string) => ({ id, name: id, environment });
     const items = [c('a', 'local'), c('b', 'prod'), c('c', 'dev'), c('d', 'prod')];
     expect(orderConnections(items, []).map((x) => x.id)).toEqual(['b', 'd', 'c', 'a']);
-    expect(orderConnections(items, ['a', 'c']).map((x) => x.id)).toEqual(['a', 'c', 'b', 'd']);
+    expect(orderConnections(items, ['a', 'c']).map((x) => x.id)).toEqual(['b', 'd', 'a', 'c']);
   });
 
   it('moves an item before or after another one', () => {

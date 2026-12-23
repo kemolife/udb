@@ -179,15 +179,21 @@ export function relativeTime(ts: number | undefined, now = Date.now()): string {
 export const ENV_ORDER: Record<string, number> = { prod: 0, staging: 1, dev: 2, local: 3 };
 
 /**
- * `items` in the order the user dragged them into: those in `order` first, by their place there; the rest
- * after them, in the order they came in (the default order). `key` names an item in `order`.
+ * `items` (in their default order) in the order the user dragged them into. An item that is not in `order`, such as
+ * a new connection, goes right after the item before it in the default order, or first when there is none: a new
+ * production connection does not end up below the local ones. `key` names an item in `order`.
  */
 export function applyOrder<T>(items: T[], order: string[], key: (item: T) => string): T[] {
-  const at = new Map(order.map((k, i) => [k, i]));
-  return items
-    .map((item, i) => ({ item, i, o: at.get(key(item)) ?? Infinity }))
-    .sort((a, b) => a.o - b.o || a.i - b.i)
-    .map((x) => x.item);
+  const byKey = new Map(items.map((item) => [key(item), item]));
+  const out: T[] = [...new Set(order)].filter((k) => byKey.has(k)).map((k) => byKey.get(k) as T);
+  const placed = new Set(out);
+  items.forEach((item, i) => {
+    if (placed.has(item)) return;
+    // the item before it is placed already, dragged or not
+    out.splice(i === 0 ? 0 : out.indexOf(items[i - 1]) + 1, 0, item);
+    placed.add(item);
+  });
+  return out;
 }
 
 /** Start screen groups in the user's project order (names any case); connections without a project stay last */
@@ -196,7 +202,7 @@ export function orderProjects<T extends { group: string | null }>(groups: T[], o
   return [...applyOrder(groups.filter((g) => g.group), keys, (g) => projectKey(g.group!)), ...groups.filter((g) => !g.group)];
 }
 
-/** A project's connections: in the user's order, the others after them by environment (production first), then name */
+/** A project's connections: in the user's order, the others at their place by environment (production first), then name */
 export function orderConnections<T extends { id: string; name: string; environment: string }>(items: T[], order: string[]): T[] {
   const byDefault = [...items].sort((a, b) => (ENV_ORDER[a.environment] ?? 9) - (ENV_ORDER[b.environment] ?? 9) || a.name.localeCompare(b.name));
   return applyOrder(byDefault, order, (c) => c.id);

@@ -12,7 +12,7 @@ const conn = (id: string, group: string | null, environment: ConnectionConfig['e
 
 let root: ReturnType<typeof createRoot>;
 let host: HTMLDivElement;
-const setProject = vi.fn(async () => {});
+const setProject = vi.fn(async () => true);
 
 beforeEach(() => {
   localStorage.clear();
@@ -46,18 +46,26 @@ const connectionNames = (project: string) => {
  * 100 px tall box at the top of the page)
  */
 function drag(source: Element, target: Element, y: number) {
+  startDrag(source, target, y);
+  act(() => {
+    window.dispatchEvent(new MouseEvent('mouseup', { clientX: 50, clientY: y }));
+  });
+}
+
+/** The same without the release */
+function startDrag(source: Element, target: Element, y: number) {
   target.getBoundingClientRect = () => ({ top: 0, height: 100, bottom: 100, left: 0, right: 100, width: 100, x: 0, y: 0, toJSON: () => ({}) });
   document.elementFromPoint = () => target;
   act(() => {
     source.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0, clientX: 50, clientY: 300 }));
   });
   act(() => {
-    window.dispatchEvent(new MouseEvent('mousemove', { clientX: 50, clientY: y }));
-  });
-  act(() => {
-    window.dispatchEvent(new MouseEvent('mouseup', { clientX: 50, clientY: y }));
+    window.dispatchEvent(new MouseEvent('mousemove', { clientX: 50, clientY: y, buttons: 1 }));
   });
 }
+
+const card = (id: string) => [...host.querySelectorAll('[data-testid="connection-card"]')].find((c) => c.textContent?.includes(id))!;
+const ghost = () => document.querySelector('[data-testid="drag-ghost"]');
 
 it('projects show A–Z until one is dragged; the order is remembered', () => {
   expect(projectNames()).toEqual(['Alpha', 'Beta', 'Gamma']);
@@ -84,7 +92,6 @@ it('a connection dragged within its project changes its place there only', async
 });
 
 it('a connection dropped on a row of another project moves into that project', async () => {
-  const card = (id: string) => [...host.querySelectorAll('[data-testid="connection-card"]')].find((c) => c.textContent?.includes(id))!;
   drag(card('beta-1'), card('alpha-1'), 10);
   await act(async () => {});
   expect(setProject).toHaveBeenCalledWith(['beta-1'], 'Alpha');
@@ -93,9 +100,8 @@ it('a connection dropped on a row of another project moves into that project', a
 });
 
 it('a connection dropped on another project card, not on a row, moves into that project', async () => {
-  const card = [...host.querySelectorAll('[data-testid="connection-card"]')].find((c) => c.textContent?.includes('beta-1'))!;
   const gamma = [...host.querySelectorAll('[data-testid="project-group"]')].find((g) => g.textContent?.includes('Gamma'))!;
-  drag(card, gamma.querySelector('[data-testid="project-header"]')!, 10);
+  drag(card('beta-1'), gamma.querySelector('[data-testid="project-header"]')!, 10);
   await act(async () => {});
   expect(setProject).toHaveBeenCalledWith(['beta-1'], 'Gamma');
 });
@@ -106,7 +112,7 @@ it('a click without moving does not drag', () => {
     header.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0, clientX: 50, clientY: 50 }));
   });
   act(() => {
-    window.dispatchEvent(new MouseEvent('mousemove', { clientX: 52, clientY: 51 }));
+    window.dispatchEvent(new MouseEvent('mousemove', { clientX: 52, clientY: 51, buttons: 1 }));
   });
   expect(host.ownerDocument.querySelector('[data-testid="drag-ghost"]')).toBeNull();
   act(() => {
@@ -116,4 +122,111 @@ it('a click without moving does not drag', () => {
   // the click folded Alpha
   expect(projectNames()).toEqual(['Alpha', 'Beta', 'Gamma']);
   expect(host.querySelectorAll('[data-testid="connection-card"]').length).toBe(2);
+});
+
+it.each([
+  ['Escape', () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))],
+  ['another app', () => window.dispatchEvent(new Event('blur'))],
+])('%s cancels a drag: nothing moves, and the release does not fold the project', (_, cancel) => {
+  const headers = host.querySelectorAll<HTMLElement>('[data-testid="project-header"]');
+  startDrag(headers[2], host.querySelectorAll('[data-testid="project-group"]')[0], 10);
+  expect(ghost()).not.toBeNull();
+  expect(document.body.style.userSelect).toBe('none');
+  act(() => void cancel());
+  expect(ghost()).toBeNull();
+  expect(document.body.style.userSelect).toBe('');
+  act(() => {
+    window.dispatchEvent(new MouseEvent('mousemove', { clientX: 50, clientY: 20, buttons: 1 }));
+  });
+  expect(ghost()).toBeNull();
+  act(() => {
+    window.dispatchEvent(new MouseEvent('mouseup'));
+    headers[2].click();
+  });
+  expect(projectNames()).toEqual(['Alpha', 'Beta', 'Gamma']);
+  expect(host.querySelectorAll('[data-testid="connection-card"]').length).toBe(4);
+  expect(localStorage.getItem('rowline.projectOrder')).toBeNull();
+});
+
+it('after a cancelled drag whose release was not seen, the next click works', () => {
+  const header = host.querySelectorAll<HTMLElement>('[data-testid="project-header"]')[0];
+  startDrag(card('beta-1'), card('alpha-1'), 10);
+  act(() => void window.dispatchEvent(new Event('blur')));
+  act(() => {
+    header.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }));
+    header.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, button: 0 }));
+    header.click();
+  });
+  expect(host.querySelectorAll('[data-testid="connection-card"]').length).toBe(2);
+});
+
+it('a release outside the window ends the drag at the next mouse move', () => {
+  startDrag(card('beta-1'), card('alpha-1'), 10);
+  act(() => {
+    window.dispatchEvent(new MouseEvent('mousemove', { clientX: 60, clientY: 20, buttons: 0 }));
+  });
+  expect(ghost()).toBeNull();
+  expect(setProject).not.toHaveBeenCalled();
+  expect(localStorage.getItem('rowline.connectionOrder')).toBeNull();
+});
+
+it('closing the start screen ends the drag', () => {
+  startDrag(card('beta-1'), card('alpha-1'), 10);
+  act(() => root.render(<div />));
+  expect(document.body.style.userSelect).toBe('');
+});
+
+it('new connections and projects get their default place after a drag', async () => {
+  drag(card('alpha-2'), card('alpha-1'), 90);
+  await act(async () => {});
+  expect(connectionNames('Alpha')).toEqual(['alpha-1', 'alpha-2']);
+  // only the project of the drag is saved
+  expect(JSON.parse(localStorage.getItem('rowline.connectionOrder')!)).toEqual(['alpha-1', 'alpha-2']);
+  drag(host.querySelectorAll('[data-testid="project-header"]')[2], host.querySelectorAll('[data-testid="project-group"]')[0], 10);
+  act(() => useApp.setState((s) => ({ connections: [...s.connections, conn('alpha-0', 'Alpha', 'prod'), conn('beta-2', 'Beta', 'prod'), conn('bravo-1', 'Bravo')] })));
+  expect(connectionNames('Alpha')).toEqual(['alpha-0', 'alpha-1', 'alpha-2']);
+  expect(connectionNames('Beta')).toEqual(['beta-2', 'beta-1']);
+  expect(projectNames()).toEqual(['Gamma', 'Alpha', 'Beta', 'Bravo']);
+});
+
+it('a move that fails changes no order', async () => {
+  setProject.mockResolvedValueOnce(false);
+  drag(card('beta-1'), card('alpha-1'), 10);
+  await act(async () => {});
+  expect(setProject).toHaveBeenCalled();
+  expect(localStorage.getItem('rowline.connectionOrder')).toBeNull();
+});
+
+it('scrolls while the pointer holds still near the edge, and stops with the drag', async () => {
+  const list = host.querySelector<HTMLElement>('.overflow-y-auto')!;
+  const frames = () => act(() => new Promise<void>((r) => setTimeout(r, 80)));
+  // jsdom has no layout: the list is a 0 px box at the top, so y = 200 is below its bottom edge
+  startDrag(card('beta-1'), card('alpha-1'), 200);
+  await frames();
+  const at = list.scrollTop;
+  expect(at).toBeGreaterThan(0);
+  await frames();
+  expect(list.scrollTop).toBeGreaterThan(at);
+  act(() => void window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })));
+  const end = list.scrollTop;
+  await frames();
+  expect(list.scrollTop).toBe(end);
+});
+
+it('a drag during a search keeps the hidden connections in place', async () => {
+  act(() => useApp.setState({ connections: ['zq-1', 'b-2', 'm-3', 'zq-4'].map((id) => conn(id, 'Alpha')) }));
+  const input = host.querySelector<HTMLInputElement>('input[placeholder="Search connections"]')!;
+  const search = (text: string) =>
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, text);
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+  search('zq');
+  expect(connectionNames('Alpha')).toEqual(['zq-1', 'zq-4']);
+  expect(projectNames()).toEqual(['Alpha']);
+  drag(card('zq-4'), card('zq-1'), 10);
+  await act(async () => {});
+  expect(connectionNames('Alpha')).toEqual(['zq-4', 'zq-1']);
+  search('');
+  expect(connectionNames('Alpha')).toEqual(['b-2', 'm-3', 'zq-4', 'zq-1']);
 });
