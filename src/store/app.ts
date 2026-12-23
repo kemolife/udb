@@ -3,7 +3,7 @@ import { api, confirmDialog } from '../lib/api';
 import type { FilterRule } from '../lib/filters';
 import { useMemo } from 'react';
 import { isServer, pickSchema, scopeKey } from '../lib/engine';
-import { addKnownProjects, allProjectNames, effectiveProjects, insertGrouped, sameProject, uniqueProjects, type ProjectInfo } from '../lib/projects';
+import { addKnownProjects, allProjectNames, effectiveProjects, insertGrouped, projectKey, sameProject, uniqueProjects, type ProjectInfo } from '../lib/projects';
 import { isColorStyle, type ColorStyle } from '../lib/colorStyles';
 import type { ConnectionConfig, ConnectionInput, DbObject, ObjectKind, ServerInfo, SortSpec } from '../lib/types';
 
@@ -166,7 +166,8 @@ export interface AppState {
   /** when each connection was last opened (ms), for "2 h ago" on the start screen */
   lastUsed: Record<string, number>;
   /** puts connections into a project (null: no project); saves each connection */
-  setProject: (ids: string[], project: string | null) => Promise<void>;
+  /** Resolves to false when it failed (the error is shown). A connection that changes project gives up its dragged place. */
+  setProject: (ids: string[], project: string | null) => Promise<boolean>;
   /** the projects the user made (remembered on this Mac): one stays, empty, when its last connection goes */
   savedProjects: string[];
   /**
@@ -177,6 +178,12 @@ export interface AppState {
   /** Renames a project and moves its connections, in one step; onto a taken name it asks to merge. */
   renameProject: (from: string, to: string) => Promise<void>;
   deleteProject: (name: string) => Promise<void>;
+  /** the order the user dragged the projects into on the start screen (remembered on this Mac); others go to their A–Z place */
+  projectOrder: string[];
+  setProjectOrder: (names: string[]) => void;
+  /** the order the user dragged connections into, within their project (ids; remembered on this Mac) */
+  connectionOrder: string[];
+  setConnectionOrder: (ids: string[]) => void;
   /** `database`: run in this database instead of the selected one (Claude "Open in grid") */
   openQuery: (cid: string, sql?: string, opts?: QueryOpenOptions) => void;
   updateTab: (cid: string, tabId: string, patch: Partial<TableTab> | Partial<QueryTab> | Partial<DiagramTab>) => void;
@@ -301,6 +308,8 @@ export const useApp = create<AppState>((set, get) => {
     lastUsed: readJson('rowline.lastUsed', {}),
     recent: readJson('rowline.recent', {}),
     savedProjects: [],
+    projectOrder: readJson('rowline.projectOrder', []),
+    connectionOrder: readJson('rowline.connectionOrder', []),
     editing: null,
     paletteOpen: false,
     toasts: [],
@@ -653,11 +662,16 @@ export const useApp = create<AppState>((set, get) => {
     },
 
     setProject: async (ids, project) => {
+      const before = effectiveProjects(get().connections);
+      const moved = ids.filter((id) => projectKey(before.get(id)?.name ?? '') !== projectKey(project ?? ''));
       try {
         await moveConnections(ids, project);
       } catch (e) {
         get().toast((e as Error).message, 'error');
+        return false;
       }
+      if (get().connectionOrder.some((id) => moved.includes(id))) get().setConnectionOrder(get().connectionOrder.filter((id) => !moved.includes(id)));
+      return true;
     },
 
     createProject: async (name, ids = []) => {
@@ -693,6 +707,10 @@ export const useApp = create<AppState>((set, get) => {
         // first the connections: if one cannot be saved, the list keeps the old name, which still has connections
         if (ids.length) await moveConnections(ids, target);
         await saveProjects(uniqueProjects(get().savedProjects.flatMap((p) => (sameProject(p, from) ? [target] : [p]))));
+        // a renamed project keeps its place on the start screen (merged: the higher of the two places)
+        if (get().projectOrder.some((p) => sameProject(p, from))) {
+          get().setProjectOrder(uniqueProjects(get().projectOrder.map((p) => (sameProject(p, from) ? target : p))));
+        }
       } catch (e) {
         get().toast((e as Error).message, 'error');
       }
@@ -704,6 +722,16 @@ export const useApp = create<AppState>((set, get) => {
       } catch (e) {
         get().toast((e as Error).message, 'error');
       }
+    },
+
+    setProjectOrder: (names) => {
+      writeJson('rowline.projectOrder', names);
+      set({ projectOrder: names });
+    },
+
+    setConnectionOrder: (ids) => {
+      writeJson('rowline.connectionOrder', ids);
+      set({ connectionOrder: ids });
     },
 
     togglePin: (cid, table) => {

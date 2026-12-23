@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { effectiveProjects, relativeTime, groupByProject, insertGrouped, namePrefix, projectBadge, projectColor, addKnownProjects, allProjectNames, sameProject, withEmptyProjects } from './projects';
+import { applyOrder, moveNextTo, orderConnections, orderProjects, effectiveProjects, relativeTime, groupByProject, insertGrouped, namePrefix, projectBadge, projectColor, addKnownProjects, allProjectNames, sameProject, withEmptyProjects } from './projects';
 
 describe('projects', () => {
   it('gives each project a stable color and a short badge', () => {
@@ -102,5 +102,32 @@ describe('projects', () => {
       { id: 'c', name: 'x', group: 'shop' },
     ];
     expect(allProjectNames(['Zed', 'Shop'], connections)).toEqual(['2solar', 'Shop', 'Zed']);
+  });
+
+  it('orders by the list the user dragged into; the others after their neighbour in the default order', () => {
+    expect(applyOrder(['a', 'b', 'c', 'd'], ['c', 'a'], (x) => x)).toEqual(['c', 'd', 'a', 'b']);
+    // nothing before it: first
+    expect(applyOrder(['a', 'b', 'c'], ['c', 'b', 'gone', 'c'], (x) => x)).toEqual(['a', 'c', 'b']);
+    expect(applyOrder(['a', 'b'], [], (x) => x)).toEqual(['a', 'b']);
+  });
+
+  it('orders projects by name in any case; connections without a project stay last', () => {
+    const groups = [{ group: 'Alpha' }, { group: 'Beta' }, { group: 'Gamma' }, { group: null }];
+    expect(orderProjects(groups, ['gamma', 'ALPHA']).map((g) => g.group)).toEqual(['Gamma', 'Alpha', 'Beta', null]);
+  });
+
+  it('orders connections by the list; new production ones are not put below it', () => {
+    const c = (id: string, environment: string) => ({ id, name: id, environment });
+    const items = [c('a', 'local'), c('b', 'prod'), c('c', 'dev'), c('d', 'prod')];
+    expect(orderConnections(items, []).map((x) => x.id)).toEqual(['b', 'd', 'c', 'a']);
+    expect(orderConnections(items, ['a', 'c']).map((x) => x.id)).toEqual(['b', 'd', 'a', 'c']);
+  });
+
+  it('moves an item before or after another one', () => {
+    expect(moveNextTo(['a', 'b', 'c'], 'c', 'a', true)).toEqual(['c', 'a', 'b']);
+    expect(moveNextTo(['a', 'b', 'c'], 'a', 'b', false)).toEqual(['b', 'a', 'c']);
+    expect(moveNextTo(['a', 'b', 'c'], 'a', 'c', false)).toEqual(['b', 'c', 'a']);
+    expect(moveNextTo(['a', 'b'], 'a', 'a', true)).toEqual(['a', 'b']);
+    expect(moveNextTo(['a', 'b'], 'x', 'a', true)).toEqual(['a', 'b']);
   });
 });

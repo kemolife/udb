@@ -177,3 +177,41 @@ export function relativeTime(ts: number | undefined, now = Date.now()): string {
 
 /** Production first, then staging, dev, local: the dangerous ones stand out at the top */
 export const ENV_ORDER: Record<string, number> = { prod: 0, staging: 1, dev: 2, local: 3 };
+
+/**
+ * `items` (in their default order) in the order the user dragged them into. An item that is not in `order`, such as
+ * a new connection, goes right after the item before it in the default order, or first when there is none: a new
+ * production connection does not end up below the local ones. `key` names an item in `order`.
+ */
+export function applyOrder<T>(items: T[], order: string[], key: (item: T) => string): T[] {
+  const byKey = new Map(items.map((item) => [key(item), item]));
+  const out: T[] = [...new Set(order)].filter((k) => byKey.has(k)).map((k) => byKey.get(k) as T);
+  const placed = new Set(out);
+  items.forEach((item, i) => {
+    if (placed.has(item)) return;
+    // the item before it is placed already, dragged or not
+    out.splice(i === 0 ? 0 : out.indexOf(items[i - 1]) + 1, 0, item);
+    placed.add(item);
+  });
+  return out;
+}
+
+/** Start screen groups in the user's project order (names any case); connections without a project stay last */
+export function orderProjects<T extends { group: string | null }>(groups: T[], order: string[]): T[] {
+  const keys = order.map(projectKey);
+  return [...applyOrder(groups.filter((g) => g.group), keys, (g) => projectKey(g.group!)), ...groups.filter((g) => !g.group)];
+}
+
+/** A project's connections: in the user's order, the others at their place by environment (production first), then name */
+export function orderConnections<T extends { id: string; name: string; environment: string }>(items: T[], order: string[]): T[] {
+  const byDefault = [...items].sort((a, b) => (ENV_ORDER[a.environment] ?? 9) - (ENV_ORDER[b.environment] ?? 9) || a.name.localeCompare(b.name));
+  return applyOrder(byDefault, order, (c) => c.id);
+}
+
+/** `list` with `item` moved next to `target`: before it, or after it. Unchanged when either is missing or they are the same. */
+export function moveNextTo(list: string[], item: string, target: string, before: boolean): string[] {
+  if (item === target || !list.includes(item) || !list.includes(target)) return list;
+  const rest = list.filter((x) => x !== item);
+  const i = rest.indexOf(target) + (before ? 0 : 1);
+  return [...rest.slice(0, i), item, ...rest.slice(i)];
+}

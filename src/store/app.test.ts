@@ -639,3 +639,23 @@ describe('unlocking writes per tab', () => {
     expect(unlocked(tabs()[0].id)).toBe(false);
   });
 });
+
+describe('setProject and the dragged order', () => {
+  beforeEach(() => {
+    const inShop = (id: string) => ({ ...conn(id), group: 'Shop' });
+    useApp.setState({ connections: [inShop('a'), inShop('b')], workspaces: {}, openOrder: [], connectionOrder: ['b', 'a'] });
+  });
+
+  it('a connection that changes project gives up its place; one that stays keeps it', async () => {
+    expect(await useApp.getState().setProject(['a'], 'shop')).toBe(true);
+    expect(useApp.getState().connectionOrder).toEqual(['b', 'a']);
+    expect(await useApp.getState().setProject(['b'], 'Other')).toBe(true);
+    expect(useApp.getState().connectionOrder).toEqual(['a']);
+  });
+
+  it('says when it failed, and keeps the order', async () => {
+    vi.mocked(api.saveConnection).mockRejectedValueOnce(new Error('disk full'));
+    expect(await useApp.getState().setProject(['b'], 'Other')).toBe(false);
+    expect(useApp.getState().connectionOrder).toEqual(['b', 'a']);
+  });
+});
