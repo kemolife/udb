@@ -6,6 +6,8 @@ authors = ["Vitalii Antoniuk"]
 license = ""
 edition = "2024"
 rust-version = "1.90"
+# `tauri dev` runs `cargo run`, which must know which of the two programs is the app
+default-run = "rowline"
 
 [lib]
 name = "rowline_lib"
