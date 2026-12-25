@@ -72,6 +72,10 @@ fn needs_ping(released: SystemTime, now: SystemTime) -> bool {
     now.duration_since(released).map_or(true, |idle| idle > STALE_AFTER)
 }
 
+/// A running query: id, the tab that started it, how to cancel it, and the `cancelled` flag of the client it runs
+/// on (set before a cancel request is sent, so that client is never reused)
+type Running = (u64, Option<String>, CancelToken, Arc<AtomicBool>);
+
 pub struct PostgresSession {
     /// Connection settings without the database name
     config: Config,
@@ -87,9 +91,7 @@ pub struct PostgresSession {
     /// liveness checks done (tests)
     pings: AtomicU64,
     next_query: AtomicU64,
-    /// Running queries: id, the tab that started them, how to cancel them, and the `cancelled` flag of the
-    /// client they run on (set before a cancel request is sent, so that client is never reused)
-    pub(super) running: Mutex<Vec<(u64, Option<String>, CancelToken, Arc<AtomicBool>)>>,
+    pub(super) running: Mutex<Vec<Running>>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {

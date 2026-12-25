@@ -38,7 +38,7 @@ fn run_with_timeout(mut cmd: Command, timeout: Duration) -> Option<String> {
 
 /// Login files may print banners, so the path is the last non-empty line.
 fn last_line_path(output: &str) -> Option<PathBuf> {
-    let line = output.lines().map(str::trim).filter(|l| !l.is_empty()).last()?;
+    let line = output.lines().map(str::trim).rfind(|l| !l.is_empty())?;
     let p = PathBuf::from(line);
     p.is_file().then_some(p)
 }
