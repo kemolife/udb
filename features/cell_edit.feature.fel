@@ -1,0 +1,164 @@
+feature cell_edit
+  "What the user may put into a table cell, and which menu entries uDB offers for it."
+
+use app
+
+given engine: Engine
+given content: text | json | number | time | choice | binary | maybe_binary | other
+  "What the column holds. `number` includes yes/no and MySQL BIT. `maybe_binary` is a SQLite column declared as BLOB: each row can hold text or bytes. `other` is a PostgreSQL type with its own text form, such as uuid or an array."
+given row: existing | new
+given empty: allowed | forbidden
+  "Whether the column may be NULL."
+given key: part_of_key | ordinary
+  "Whether the column is part of the primary key."
+given default: stated | none
+  "Whether the column has a default value or counts up by itself."
+
+decide typed_text: accepted | refused
+  "Whether text may be saved into the cell. The app and the database drivers both ask this."
+
+rule not_binary
+  when content is not binary
+  then accepted
+  because "The app has the whole value. For `maybe_binary` the SQLite driver looks at the row itself and asks again."
+
+rule existing_binary
+  when content is binary and row is existing
+  then refused
+  because "The app only has a short preview of a binary value. Saving it would replace the content."
+
+rule new_binary
+  when content is binary and row is new and engine is mysql or sqlite
+  then accepted
+  because "A new row has no content that could be lost."
+
+rule new_binary_postgres
+  when content is binary and row is new and engine is postgres
+  then refused
+  because "PostgreSQL has always refused this in uDB. MySQL and SQLite accept it."
+
+case "the preview of a MySQL BLOB is never saved over the BLOB"
+  when engine is mysql, content is binary, row is existing
+  then refused
+
+decide large_editor: offered | hidden
+  "The entry Open in editor."
+
+rule long_values
+  when content is text or json or other
+  then offered
+  because "These values can be long."
+
+rule short_or_binary
+  when content is number or time or choice or binary or maybe_binary
+  then hidden
+  because "The value is short, comes from a menu or is only a preview."
+
+decide set_null: offered | hidden
+  "The entry NULL, in every menu."
+
+rule null_fits
+  when empty is allowed and key is ordinary
+  then offered
+  because "The column may be empty."
+
+rule null_forbidden
+  when empty is forbidden
+  then hidden
+  because "The database would refuse NULL."
+
+rule null_in_key
+  when key is part_of_key
+  then hidden
+  because "A row is found by its key, so the key is never empty."
+
+case "a NOT NULL column never offers NULL"
+  when empty is forbidden
+  then hidden
+
+decide set_default: offered | hidden
+  "The entry DEFAULT."
+
+rule default_exists
+  when default is stated or empty is allowed
+  then offered
+  because "The column has a default. Without a stated one it is NULL."
+
+rule no_default
+  when default is none and empty is forbidden
+  then hidden
+  because "There is no default to use."
+
+rule sqlite_existing_row overrides default_exists
+  when engine is sqlite and row is existing
+  then hidden
+  because "SQLite cannot set an existing value back to its default."
+
+case "a binary PostgreSQL column can go back to its default"
+  when engine is postgres, content is binary, row is existing, default is stated
+  then offered
+
+decide set_empty: offered | hidden
+  "The entry EMPTY, an empty text."
+
+rule empty_text
+  when typed_text is accepted and content is text or binary or maybe_binary
+  then offered
+  because "An empty text is a valid value here."
+
+rule empty_json_sqlite
+  when content is json and engine is sqlite
+  then offered
+  because "SQLite takes any text in a JSON column."
+
+rule empty_json
+  when content is json and engine is mysql or postgres
+  then hidden
+  because "An empty text is not valid JSON, so the database would refuse it."
+
+rule empty_makes_no_sense
+  when content is number or time or choice or other
+  then hidden
+  because "An empty text is not a value of this type."
+
+rule empty_binary
+  when typed_text is refused
+  then hidden
+  because "Text cannot be saved into this cell."
+
+decide load_file: offered | hidden
+  "The entry Load from file."
+
+rule file_as_text
+  when typed_text is accepted and content is text or json or other or binary or maybe_binary
+  then offered
+  because "The text of the file becomes the value."
+
+rule file_makes_no_sense
+  when content is number or time or choice
+  then hidden
+  because "These values are short or come from a menu."
+
+rule file_binary
+  when typed_text is refused
+  then hidden
+  because "Text cannot be saved into this cell."
+
+case "a uuid column takes a file but not an empty text"
+  when engine is postgres, content is other, row is existing
+  then offered
+
+never "text replaces a binary value"
+  when content is binary and row is existing and typed_text is accepted
+
+never "a menu offers text that cannot be saved"
+  when typed_text is refused and (set_empty is offered or load_file is offered)
+
+never "NULL is offered where the database refuses it"
+  when set_null is offered and (empty is forbidden or key is part_of_key)
+
+never "DEFAULT is offered for an existing SQLite row"
+  when engine is sqlite and row is existing and set_default is offered
+
+never "the editor opens a value that is only a preview"
+  when content is binary or maybe_binary and large_editor is offered

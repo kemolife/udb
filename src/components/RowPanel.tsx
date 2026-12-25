@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { pickTextFileContent } from '../lib/api';
 import { enumChoices } from '../lib/columns';
-import { canOpenInEditor, prettyJson, specialCell, specialOf, specialValues, valueOptions, type FieldInfo, type ValueOption } from '../lib/fieldValues';
+import { canOpenInEditor, canType, prettyJson, specialCell, specialOf, specialValues, valueOptions, type FieldInfo, type ValueOption } from '../lib/fieldValues';
 import { useDismiss } from '../lib/useDismiss';
 import { useApp } from '../store/app';
 import { isSqlExpr, type Cell, type Engine, type ResultColumn, type TableStructure } from '../lib/types';
@@ -149,6 +149,8 @@ function Field({ name, info, foreignKey, edited, engine, isNewRow, value, readOn
   // for it (an empty string or a file is not a value of the type)
   const choices = readOnly ? null : enumChoices(info.type);
   const options = readOnly || choices ? [] : valueOptions(info, engine, isNewRow, value);
+  // binary values: only NULL and DEFAULT, from the menu
+  const typingOff = readOnly || !canType(info.type, engine, isNewRow);
   const placeholder = expr ?? (value === null ? 'null' : '');
   const canExpand = !choices && canOpenInEditor(info.type, engine);
 
@@ -209,7 +211,7 @@ function Field({ name, info, foreignKey, edited, engine, isNewRow, value, readOn
             className={cx(inputClass, 'min-h-[52px] resize-y py-1')}
             value={draft}
             placeholder={placeholder}
-            readOnly={readOnly}
+            readOnly={typingOff}
             rows={Math.min(6, Math.max(2, draft.split('\n').length))}
             onChange={(e) => setDraft(e.target.value)}
             onBlur={commit}
@@ -219,7 +221,7 @@ function Field({ name, info, foreignKey, edited, engine, isNewRow, value, readOn
             className={cx(inputClass, 'h-7')}
             value={draft}
             placeholder={placeholder}
-            readOnly={readOnly}
+            readOnly={typingOff}
             onChange={(e) => setDraft(e.target.value)}
             onBlur={commit}
             onKeyDown={(e) => {

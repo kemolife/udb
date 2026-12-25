@@ -12,6 +12,8 @@ interface Props {
   value: Cell;
   row: RowValues;
   editable: boolean;
+  /** the column can be NULL */
+  canSetNull: boolean;
   /** referenced table when the column is a foreign key */
   foreignKey: { table: string; column: string } | null;
   onFilter: (rule: FilterRule) => void;
@@ -27,7 +29,7 @@ interface Props {
   onClose: () => void;
 }
 
-export default function CellMenu({ x, y, column, value, row, editable, foreignKey, onFilter, onOpenRelated, referencing = [], onOpenEditor, onSetNull, onDeleteRow, onHideColumn, onClose }: Props) {
+export default function CellMenu({ x, y, column, value, row, editable, canSetNull, foreignKey, onFilter, onOpenRelated, referencing = [], onOpenEditor, onSetNull, onDeleteRow, onHideColumn, onClose }: Props) {
   const ref = useRef<HTMLDivElement>(null);
   useDismiss(ref, onClose);
   const related = foreignKey && value !== null;
@@ -51,7 +53,7 @@ export default function CellMenu({ x, y, column, value, row, editable, foreignKe
     null,
     [`Hide column ${column}`, () => onHideColumn?.(), !onHideColumn],
     null,
-    ['Set NULL', onSetNull, !editable || value === null],
+    ['Set NULL', onSetNull, !editable || !canSetNull || value === null],
     ['Delete row', onDeleteRow, !editable],
   ];
 

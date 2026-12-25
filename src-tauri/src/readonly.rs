@@ -236,7 +236,7 @@ fn mask_with(sql: &str, dialect: Dialect, keep_backticks: bool) -> String {
             i += 1;
         } else if (c == '-'
             && next == Some('-')
-            && (!mysql || chars.get(i + 2).map_or(true, |d| d.is_whitespace() || d.is_control())))
+            && (!mysql || chars.get(i + 2).is_none_or(|d| d.is_whitespace() || d.is_control())))
             || (c == '#' && mysql)
         {
             while i < chars.len() && chars[i] != '\n' {

@@ -14,7 +14,7 @@ import {
 } from '@glideapps/glide-data-grid';
 import { forwardRef, useCallback, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { boolValue, weekdayName, type ColumnMeta } from '../lib/columns';
-import { specialValues } from '../lib/fieldValues';
+import { canType, specialValues } from '../lib/fieldValues';
 import { isSqlExpr, type Cell, type Engine, type ResultColumn, type SortSpec } from '../lib/types';
 import { cellStats, formatCell, formatNumber, withAlpha } from '../lib/ui';
 import { useApp } from '../store/app';
@@ -257,7 +257,7 @@ const DataGrid = forwardRef<DataGridHandle, DataGridProps>(function DataGrid(pro
       const value = getValue(row, col);
       const m = colMeta(col);
       const state = getRowState?.(row) ?? null;
-      const readonly = !editable || state === 'deleted';
+      const readonly = !editable || state === 'deleted' || (!!m?.field && !canType(m.field.type, engine, state === 'inserted'));
       const edited = isCellEdited?.(row, col) ?? false;
       const editedBg = edited ? { bgCell: palette.edited } : {};
 
@@ -471,6 +471,9 @@ const DataGrid = forwardRef<DataGridHandle, DataGridProps>(function DataGrid(pro
 
   const onCellEdited = useCallback(
     ([col, row]: Item, newValue: EditableGridCell) => {
+      // the Delete key also reports read-only cells
+      const cell = getCellContent([col, row]);
+      if ('readonly' in cell && cell.readonly) return;
       if (newValue.kind === GridCellKind.Boolean) {
         onEdit?.(row, col, newValue.data ? '1' : '0');
         return;
@@ -484,7 +487,7 @@ const DataGrid = forwardRef<DataGridHandle, DataGridProps>(function DataGrid(pro
       if (isEnumCell(newValue) && sameCell(next, old)) return;
       onEdit?.(row, col, next);
     },
-    [onEdit, getValue],
+    [onEdit, getValue, getCellContent],
   );
 
   const onSelectionChange = useCallback(

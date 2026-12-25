@@ -192,6 +192,8 @@ udb query --conn "pg core" -s billing "SELECT …"  # PostgreSQL: -s/--schema (d
 - **Read-only, on every connection**: one SELECT / SHOW / DESCRIBE / EXPLAIN / WITH … SELECT statement.
   Writes, several statements, `INTO OUTFILE`, `FOR UPDATE`, `LOAD_FILE`, lock functions (`GET_LOCK`, which would
   stay on the pooled connection), `SLEEP` and `BENCHMARK` are refused before they reach the database (exit code 2), and the query runs in a read-only transaction with a 30 s limit.
+- On Production `udb` reads rows only if you set *Claude access* to data for that connection. It then runs without
+  asking, unlike the Claude panel, so that an agent can check data on its own.
 - At most 200 rows by default (`--limit`, up to 1,000); long text values are cut to 2 KB.
 - Every query, blocked ones too, shows up in the connection's **History** with a *CLI* mark.
 - Exit codes: 0 ok, 1 error, 2 refused, 3 uDB is not running. `udb help` explains it all.
@@ -281,11 +283,30 @@ replays a recorded answer.
 | `src-tauri/src/commands/` | Backend commands, one file per area (connections, data, queries, jobs, files, chat) |
 | `src-tauri/src/drivers/` | `mysql/` (session, queries, values, backup) and `sqlite.rs` |
 | `src-tauri/src/claude/` | Claude Code runner and the read-only MCP server it talks to |
+| `features/` | Business rules in FEL, compiled to `src-tauri/src/features/` and `src/features/` (see below) |
 | `src-tauri/src/readonly.rs` | Read-only SQL check used for Claude's queries |
 | `src-tauri/src/backup.rs` | Background jobs, `.sql` script splitting, atomic file writes |
 
 All frontend calls go through one entry point, `commands::dispatch`, used by both the Tauri app and the
 dev bridge.
+
+### Rules in FEL
+
+To read the rules, open [docs/features](docs/features). These pages, like the code, are compiled from `features/`.
+
+`features/ai_access.feature.fel` decides what Claude and `udb` may do with a connection,
+`features/production_writes.feature.fel` when a tab may change data.
+`features/cell_edit.feature.fel` decides what may go into a table cell. Change a rule there, never in the compiled
+files, then compile it with [FEL](https://github.com/kemolife/FEL-language):
+
+```bash
+./scripts/features.sh          # .fel → Rust, TypeScript and docs/features; refuses rules with gaps or contradictions
+./scripts/features.sh --check  # fails if the compiled files do not match the rules
+./scripts/features.sh --diff   # what the rules decide differently since origin/main, for a review
+```
+
+`features/app.words.fel` holds the lists that the rules share, such as the environments. A new environment does
+not compile until the rules say what Claude may read and what a tab may change there. The compiled files are in git, so you need `fel` only to change a rule. The app and its interface use the same rules.
 
 ## Test
 
@@ -301,6 +322,19 @@ when `ROWLINE_TEST_POSTGRES` (same form) is set.
 ```bash
 cd dev/docker && docker compose up -d   # MySQL 8.4 on 127.0.0.1:13306 and PostgreSQL 16 on 127.0.0.1:15432, each with a small `shop` database
 ```
+
+### CI
+
+Every pull request runs `.github/workflows/ci.yml`:
+
+| Check | What it does |
+| --- | --- |
+| Frontend | Types, build and Vitest |
+| Backend with MySQL and PostgreSQL | Clippy without warnings, and the Rust tests with both databases from `dev/docker` |
+| Rules in FEL | `features.sh --check`. The summary of the run shows what the rules decide differently from the target branch |
+| macOS app | Builds the app and runs the Rust tests on macOS |
+
+`FEL_REV` in the workflow is the commit of FEL that the check uses. Compile `features/` with the same version.
 
 ## Build
 
