@@ -13,6 +13,18 @@ What Claude and the `udb` command may do with a connection.
 | setting | not_set, data, schema, off | Claude access in the connection settings. |
 | statement | one_read, other | `one_read` is a single statement that only reads. |
 
+## What never happens
+
+| Never | When |
+|---|---|
+| rows leave a connection that is not open for data | access is not data and rows is run or ask_first |
+| rows are read although the user chose schema only or off | setting is schema or off and rows is run or ask_first |
+| Claude sees a connection that the user closed | setting is off and connection is visible |
+| Claude or `udb` changes data | statement is other and rows is run or ask_first |
+| the Claude panel reads production without a question | caller is chat and environment is prod and rows is run |
+| production rows are open before the user chooses so | environment is prod and setting is not_set and rows is run or ask_first |
+| a connection that Claude cannot see answers a query | connection is hidden and rows is run or ask_first |
+
 ## Access
 
 How much of a connection Claude and `udb` may see.

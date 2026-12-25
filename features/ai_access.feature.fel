@@ -96,3 +96,24 @@ case "Claude asks before it reads production"
 case "an agent in a terminal reads production without a question"
   when caller is udb, environment is prod, setting is data, statement is one_read
   then run
+
+never "rows leave a connection that is not open for data"
+  when access is not data and rows is run or ask_first
+
+never "rows are read although the user chose schema only or off"
+  when setting is schema or off and rows is run or ask_first
+
+never "Claude sees a connection that the user closed"
+  when setting is off and connection is visible
+
+never "Claude or `udb` changes data"
+  when statement is other and rows is run or ask_first
+
+never "the Claude panel reads production without a question"
+  when caller is chat and environment is prod and rows is run
+
+never "production rows are open before the user chooses so"
+  when environment is prod and setting is not_set and rows is run or ask_first
+
+never "a connection that Claude cannot see answers a query"
+  when connection is hidden and rows is run or ask_first

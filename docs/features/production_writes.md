@@ -13,6 +13,14 @@ When a tab may change data, and when uDB asks first.
 | tab | locked, unlocked | `unlocked` after the user clicks Unlock writes in this tab, for the database it shows now. |
 | script | reads_only, changes_data | The SQL of a run. Edits in the grid always go through the review dialog. |
 
+## What never happens
+
+| Never | When |
+|---|---|
+| a locked production tab changes PostgreSQL data | engine is postgres and environment is prod and tab is locked and writes is allowed |
+| production changes without a question | environment is prod and script is changes_data and writes is allowed and question is none |
+| uDB asks about a change that the server refuses | writes is refused and question is production |
+
 ## Protection
 
 Whether tabs of this connection start read-only.

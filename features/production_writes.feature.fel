@@ -81,3 +81,12 @@ case "an unlocked PostgreSQL tab still asks"
 case "a locked PostgreSQL tab does not ask"
   when engine is postgres, environment is prod, tab is locked
   then none
+
+never "a locked production tab changes PostgreSQL data"
+  when engine is postgres and environment is prod and tab is locked and writes is allowed
+
+never "production changes without a question"
+  when environment is prod and script is changes_data and writes is allowed and question is none
+
+never "uDB asks about a change that the server refuses"
+  when writes is refused and question is production
