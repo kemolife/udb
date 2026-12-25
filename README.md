@@ -294,8 +294,9 @@ dev bridge.
 
 To read the rules, open [docs/features](docs/features). These pages, like the code, are compiled from `features/`.
 
-`features/ai_access.feature.fel` decides what Claude and `udb` may do with a connection, and
-`features/production_writes.feature.fel` when a tab may change data. Change a rule there, never in the compiled
+`features/ai_access.feature.fel` decides what Claude and `udb` may do with a connection,
+`features/production_writes.feature.fel` when a tab may change data.
+`features/cell_edit.feature.fel` decides what may go into a table cell. Change a rule there, never in the compiled
 files, then compile it with [FEL](https://github.com/kemolife/FEL-language):
 
 ```bash

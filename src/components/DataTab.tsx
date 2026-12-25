@@ -18,7 +18,7 @@ import {
   type History,
 } from '../lib/changes';
 import { columnMeta } from '../lib/columns';
-import { canOpenInEditor } from '../lib/fieldValues';
+import { canOpenInEditor, canSetNull } from '../lib/fieldValues';
 import { exportRows } from '../lib/export';
 import { compileFilter, ruleForValue, type FilterRule } from '../lib/filters';
 import { isServer, prodLocked, splitTableKey, writesRefused } from '../lib/engine';
@@ -282,7 +282,7 @@ export default function DataTab({ tab, active }: { tab: TableTab; active: boolea
   );
   const openEditor = (row: number, col: number) => {
     const info = structure?.columns.find((c) => c.name === columns[col].name);
-    setEditorCell({ row: rowId(row), column: columns[col].name, type: columnType(col), nullable: !!info && info.nullable && !info.primaryKey, value: getValue(row, col) });
+    setEditorCell({ row: rowId(row), column: columns[col].name, type: columnType(col), nullable: !!info && canSetNull(info), value: getValue(row, col) });
   };
   /** where the editor's row is now; -1 when it is gone */
   const editorRow = useMemo(() => {
@@ -724,6 +724,8 @@ export default function DataTab({ tab, active }: { tab: TableTab; active: boolea
           value={getValue(cellMenu.row, cellMenu.col)}
           row={Object.fromEntries(columns.map((c, i) => [c.name, getValue(cellMenu.row, i)]))}
           editable={editable && getRowState(cellMenu.row) !== 'deleted'}
+          // without the structure the database decides
+          canSetNull={canSetNull(meta?.[cellMenu.col]?.field ?? { nullable: true, primaryKey: false })}
           foreignKey={meta?.[cellMenu.col]?.foreignKey ?? null}
           onFilter={(rule) => {
             if (filterMode === 'sql') updateTab(tab.id, { filterMode: 'chips' });

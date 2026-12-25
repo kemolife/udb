@@ -1,3 +1,4 @@
+import { largeEditor, loadFile, setDefault, setEmpty, setNull, typedText, type Content } from '../features/cell_edit';
 import { enumChoices } from './columns';
 import { ENGINE_TYPES } from './engineTypes';
 import { isSqlExpr, type Cell, type Engine, type SqlKeyword } from './types';
@@ -97,9 +98,35 @@ export function needsValidJson(type: string, engine: Engine): boolean {
   return ENGINE_TYPES[engine].checksJson && ENGINE_TYPES[engine].json.test(type);
 }
 
-/** Columns the value editor opens: text and JSON. ENUM and SET pick from a menu, and binary values are only a hex preview. */
+/** Postgres types that hold any text. The others (uuid, inet, arrays…) have a text form of their own. */
+const PG_TEXT = /^(text|citext|name|bpchar|"char"|varchar|char|character( varying)?)\s*(\(\d+\))?$/i;
+
+/** What a column holds, for the rules in features/cell_edit.feature.fel */
+export function contentOf(type: string, engine: Engine): Content {
+  if (enumChoices(type)) return 'choice';
+  if (engine === 'postgres' && type.trim().endsWith('[]')) return 'other';
+  // MySQL: digits typed into a BIT column are saved as a number (see editedValue)
+  if (engine === 'mysql' && /^\s*bit\b/i.test(type)) return 'number';
+  if (isBinaryType(type, engine)) return engine === 'sqlite' ? 'maybe_binary' : 'binary';
+  if (ENGINE_TYPES[engine].json.test(type)) return 'json';
+  if (nowKeyword(type)) return 'time';
+  if (!isTextLike(type)) return 'number';
+  return engine === 'postgres' && !PG_TEXT.test(type.trim()) ? 'other' : 'text';
+}
+
+/** Columns the value editor opens */
 export function canOpenInEditor(type: string, engine: Engine): boolean {
-  return !enumChoices(type) && isTextLike(type) && !isBinaryType(type, engine);
+  return largeEditor({ content: contentOf(type, engine) }) === 'offered';
+}
+
+/** Whether the user can type a value (or pick one) for the cell */
+export function canType(type: string, engine: Engine, isNewRow: boolean): boolean {
+  return typedText({ engine, content: contentOf(type, engine), row: isNewRow ? 'new' : 'existing' }) === 'accepted';
+}
+
+/** Whether the cell can be set to NULL: the same answer for every menu */
+export function canSetNull(field: Pick<FieldInfo, 'nullable' | 'primaryKey'>): boolean {
+  return setNull({ empty: field.nullable ? 'allowed' : 'forbidden', key: field.primaryKey ? 'part_of_key' : 'ordinary' }) === 'offered';
 }
 
 /** Whether two cells hold the same value: NULL only equals NULL, an SQL expression only the same expression. */
@@ -137,16 +164,16 @@ export function jsonError(text: string): string | null {
 /** The menu entries a field offers, in display order. */
 export function valueOptions(field: FieldInfo, engine: Engine, isNewRow: boolean, value: Cell): ValueOption[] {
   const out: ValueOption[] = [];
-  if (field.nullable && !field.primaryKey) out.push({ kind: 'null' });
-  // SQLite can't set DEFAULT in an UPDATE; for a new row it simply leaves the column out (MySQL and Postgres can)
-  const hasDefault = field.defaultValue != null || field.autoIncrement || field.nullable;
-  if (hasDefault && (engine !== 'sqlite' || isNewRow)) out.push({ kind: 'default' });
-  if (isTextLike(field.type)) out.push({ kind: 'empty' });
-  const now = nowKeyword(field.type);
+  const cell = { engine, content: contentOf(field.type, engine), row: isNewRow ? 'new' : 'existing' } as const;
+  if (canSetNull(field)) out.push({ kind: 'null' });
+  const hasDefault = field.defaultValue != null || field.autoIncrement;
+  if (setDefault({ ...cell, empty: field.nullable ? 'allowed' : 'forbidden', default: hasDefault ? 'stated' : 'none' }) === 'offered') out.push({ kind: 'default' });
+  if (setEmpty(cell) === 'offered') out.push({ kind: 'empty' });
+  const now = cell.content === 'time' ? nowKeyword(field.type) : null;
   if (now) out.push({ kind: 'now', keyword: now });
   const pretty = typeof value === 'string' ? prettyJson(value) : null;
   if (pretty !== null && pretty !== value) out.push({ kind: 'pretty' });
-  if (isTextLike(field.type)) out.push({ kind: 'file' });
+  if (loadFile(cell) === 'offered') out.push({ kind: 'file' });
   return out;
 }
 

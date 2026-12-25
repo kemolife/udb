@@ -1,6 +1,7 @@
 //! Reading and changing data on a MySQL session.
 
 use crate::error::{AppError, AppResult};
+use crate::features::{app, binary_takes_text, cell_edit};
 use crate::model::*;
 use crate::sqlgen::{self, Dialect};
 use mysql_async::prelude::*;
@@ -217,7 +218,10 @@ const BINARY_TYPES: &str = "'tinyblob', 'blob', 'mediumblob', 'longblob', 'binar
 /// Only text is refused: NULL, keywords and the true / false of a BIT(1) checkbox are real values.
 fn refuse_binary(changes: &ChangeSet, binary: &[String]) -> AppResult<()> {
     let find = |row: &RowValues| row.iter().find(|(col, v)| v.is_string() && binary.contains(col)).map(|(col, _)| col.clone());
-    if let Some(col) = changes.updates.iter().find_map(|u| find(&u.values)) {
+    let refused = |row: cell_edit::Row| !binary_takes_text(app::Engine::Mysql, row);
+    let updates = changes.updates.iter().map(|u| &u.values).filter(|_| refused(cell_edit::Row::Existing));
+    let inserts = changes.inserts.iter().filter(|_| refused(cell_edit::Row::New));
+    if let Some(col) = updates.chain(inserts).find_map(find) {
         return Err(AppError::msg(format!("Column \"{col}\" is binary: binary values can't be edited in the grid.")));
     }
     if let Some(col) = changes.updates.iter().map(|u| &u.key).chain(&changes.deletes).find_map(find) {

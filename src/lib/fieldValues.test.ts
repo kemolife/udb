@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { canOpenInEditor, editorMode, isBinaryType, isTextLike, needsValidJson, nowKeyword, prettyJson, specialCell, specialOf, specialValues, valueOptions, type FieldInfo } from './fieldValues';
+import { canOpenInEditor, canSetNull, canType, contentOf, editorMode, isBinaryType, isTextLike, needsValidJson, nowKeyword, prettyJson, specialCell, specialOf, specialValues, valueOptions, type FieldInfo } from './fieldValues';
+import type { Engine } from './types';
 
 const field = (type: string, extra: Partial<FieldInfo> = {}): FieldInfo => ({ type, nullable: true, primaryKey: false, autoIncrement: false, defaultValue: null, ...extra });
 const kinds = (opts: { kind: string }[]) => opts.map((o) => o.kind);
@@ -114,5 +115,40 @@ describe('value editor', () => {
     const pretty = JSON.stringify(value, null, 2);
     for (const text of [JSON.stringify(value), pretty, JSON.stringify(value, null, '\t'), ' [ ] ', '{ }']) expect(prettyJson(text)).toBe(JSON.stringify(JSON.parse(text), null, 2));
     expect(prettyJson(pretty)).toBe(pretty);
+  });
+});
+
+describe('rules of features/cell_edit.feature.fel', () => {
+  it('contentOf: what a column type holds', () => {
+    const all = (engine: Engine, types: string[]) => types.map((t) => contentOf(t, engine));
+    expect(all('mysql', ['varchar(9)', 'json', 'bit(1)', 'year', 'datetime', "set('a')", 'varbinary(9)', 'point'])).toEqual(['text', 'json', 'number', 'number', 'time', 'choice', 'binary', 'binary']);
+    expect(all('postgres', ['text', 'character varying(9)', 'character(3)', 'jsonb', 'numeric(9,2)', 'timestamp with time zone', 'bytea'])).toEqual(['text', 'text', 'text', 'json', 'number', 'time', 'binary']);
+    expect(all('postgres', ['uuid', 'integer[]', 'date[]', 'interval', 'point'])).toEqual(['other', 'other', 'other', 'other', 'other']);
+    expect(all('sqlite', ['', 'TEXT', 'BLOB', 'INTEGER', 'JSON'])).toEqual(['text', 'text', 'maybe_binary', 'number', 'json']);
+  });
+
+  it('a binary value can only become NULL or DEFAULT', () => {
+    expect(kinds(valueOptions(field('blob'), 'mysql', false, '0xCAFE'))).toEqual(['null', 'default']);
+    expect(kinds(valueOptions(field('bytea'), 'postgres', false, '\\xcafe'))).toEqual(['null', 'default']);
+    expect(canType('blob', 'mysql', false)).toBe(false);
+    expect(canType('blob', 'mysql', true)).toBe(true);
+    expect(canType('bytea', 'postgres', true)).toBe(false);
+    // digits, and the checkbox of BIT(1)
+    expect(canType('bit(1)', 'mysql', false)).toBe(true);
+    // the row may hold text: the driver looks
+    expect(canType('BLOB', 'sqlite', false)).toBe(true);
+  });
+
+  it('EMPTY is offered only where an empty text is a valid value', () => {
+    for (const [type, engine] of [['json', 'mysql'], ['jsonb', 'postgres'], ['uuid', 'postgres'], ['text[]', 'postgres']] as const) {
+      expect(kinds(valueOptions(field(type), engine, false, 'x'))).toEqual(['null', 'default', 'file']);
+    }
+    expect(kinds(valueOptions(field('JSON'), 'sqlite', false, 'x'))).toContain('empty');
+  });
+
+  it('NULL is not for NOT NULL and key columns', () => {
+    expect(canSetNull(field('text'))).toBe(true);
+    expect(canSetNull(field('text', { nullable: false }))).toBe(false);
+    expect(canSetNull(field('text', { primaryKey: true }))).toBe(false);
   });
 });

@@ -3,6 +3,7 @@
 use super::values::*;
 use super::{Access, Pooled, PostgresSession, SERVER_FILE_ROLES, SUPERUSER_MESSAGE, UNLOCK_MESSAGE, server_role_message};
 use crate::error::{AppError, AppResult};
+use crate::features::{app, binary_takes_text, cell_edit};
 use crate::model::*;
 use crate::sqlgen::{self, Dialect};
 use chrono::{DateTime, Utc};
@@ -380,15 +381,14 @@ fn cast_type(t: String) -> String {
 /// bytea is shown cut (`\x…`) in the grid: writing that text back or matching rows by it would be wrong.
 fn refuse_bytea(changes: &ChangeSet, types: &HashMap<String, String>) -> AppResult<()> {
     let is_bytea = |col: &str| types.get(col).is_some_and(|t| t == "bytea");
-    let rows = changes
-        .deletes
-        .iter()
-        .chain(changes.inserts.iter())
-        .chain(changes.updates.iter().flat_map(|u| [&u.key, &u.values]));
-    for row in rows {
-        if let Some((col, _)) = row.iter().find(|(col, v)| is_bytea(col) && !v.is_null()) {
-            return Err(AppError::msg(format!("Column \"{col}\" is bytea: binary values can't be edited in the grid.")));
-        }
+    // DEFAULT and other keywords are not text (`sqlgen` checks them)
+    let find = |row: &RowValues| row.iter().find(|(col, v)| is_bytea(col) && !v.is_null() && !v.is_object()).map(|(col, _)| col.clone());
+    let refused = |row: cell_edit::Row| !binary_takes_text(app::Engine::Postgres, row);
+    let keys = changes.deletes.iter().chain(changes.updates.iter().map(|u| &u.key));
+    let updates = changes.updates.iter().map(|u| &u.values).filter(|_| refused(cell_edit::Row::Existing));
+    let inserts = changes.inserts.iter().filter(|_| refused(cell_edit::Row::New));
+    if let Some(col) = keys.chain(updates).chain(inserts).find_map(find) {
+        return Err(AppError::msg(format!("Column \"{col}\" is bytea: binary values can't be edited in the grid.")));
     }
     Ok(())
 }
@@ -601,6 +601,11 @@ mod tests {
         assert!(err.contains("22001"), "{err}");
         let bin: ChangeSet = serde_json::from_value(json!({ "updates": [{ "key": {"id": 1}, "values": {"raw": "\\x00"} }] })).unwrap();
         assert!(s.apply_changes(None, None, t, bin, false).await.unwrap_err().to_string().contains("bytea"));
+        let bin: ChangeSet = serde_json::from_value(json!({ "inserts": [{ "id": 9, "raw": "\\x00" }] })).unwrap();
+        assert!(s.apply_changes(None, None, t, bin, false).await.unwrap_err().to_string().contains("bytea"));
+        // DEFAULT is not a preview: it may replace the value
+        let default: ChangeSet = serde_json::from_value(json!({ "updates": [{ "key": {"id": 1}, "values": {"raw": {"$expr": "DEFAULT"}} }] })).unwrap();
+        assert_eq!(s.apply_changes(None, None, t, default, false).await.unwrap(), 1);
         let r = s.execute(None, None, &format!("SELECT meta, tags, short FROM {t} WHERE id = 1"), 10, false).await.unwrap();
         assert_eq!(r[0].rows[0], vec![json!(null), json!(null), json!("abc")]);
 
