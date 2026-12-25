@@ -46,7 +46,7 @@ impl Session {
                         database: config.database.as_deref(),
                         tls: config.tls,
                         // prod: every query of the app runs READ ONLY unless its tab unlocked writes
-                        prod_lock: config.environment == Environment::Prod,
+                        environment: config.environment,
                     })
                     .await?,
                 )))
@@ -258,7 +258,7 @@ impl Manager {
     pub async fn apply_config(&self, config: &ConnectionConfig) {
         if let Some(session) = self.sessions.read().await.get(&config.id) {
             if let Session::Postgres(s) = session.as_ref() {
-                s.set_prod_lock(config.environment == Environment::Prod);
+                s.set_environment(config.environment);
             }
         }
     }

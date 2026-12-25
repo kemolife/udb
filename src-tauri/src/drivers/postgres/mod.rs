@@ -3,6 +3,7 @@
 //! `schema.rs`, value conversion in `values.rs`.
 
 use crate::error::{AppError, AppResult};
+use crate::features::production_writes::{self, Writes, WritesInput};
 use crate::model::*;
 use crate::sqlgen::Dialect;
 use postgres_native_tls::MakeTlsConnector;
@@ -53,7 +54,7 @@ pub struct PostgresParams<'a> {
     pub database: Option<&'a str>,
     pub tls: TlsMode,
     /// Prod: every query runs in a READ ONLY transaction unless the call passes `unlocked: true`
-    pub prod_lock: bool,
+    pub environment: Environment,
 }
 
 struct DbPool {
@@ -76,9 +77,9 @@ pub struct PostgresSession {
     config: Config,
     tls: MakeTlsConnector,
     default_database: String,
-    /// Prod connection: queries run READ ONLY unless the call is unlocked. Atomic: saving the
-    /// connection with another environment changes it without a reconnect (see `set_prod_lock`).
-    prod_lock: std::sync::atomic::AtomicBool,
+    /// Decides whether queries run READ ONLY (see `locked`). Behind a lock: saving the connection
+    /// with another environment changes it without a reconnect (see `set_environment`).
+    environment: std::sync::RwLock<Environment>,
     /// The Mac's IANA time zone, for `SET LOCAL TimeZone` (timestamptz is shown in local time)
     time_zone: Option<String>,
     /// database -> its clients. Pools are made on first use, so other databases stay usable side by side.
@@ -151,7 +152,7 @@ impl PostgresSession {
             config,
             tls: tls_connector(p.tls)?,
             default_database: p.database.filter(|d| !d.is_empty()).unwrap_or("postgres").to_string(),
-            prod_lock: std::sync::atomic::AtomicBool::new(p.prod_lock),
+            environment: std::sync::RwLock::new(p.environment),
             time_zone: None,
             pools: Mutex::new(HashMap::new()),
             pings: AtomicU64::new(0),
@@ -171,13 +172,16 @@ impl PostgresSession {
     }
 
     /// Writes refused unless the call is unlocked (prod connections).
+    /// Rules: features/production_writes.feature.fel
     pub(super) fn locked(&self, unlocked: bool) -> bool {
-        self.prod_lock.load(std::sync::atomic::Ordering::SeqCst) && !unlocked
+        let environment = (*self.environment.read().unwrap_or_else(|e| e.into_inner())).into();
+        let tab = if unlocked { production_writes::Tab::Unlocked } else { production_writes::Tab::Locked };
+        WritesInput { engine: production_writes::Engine::Postgres, environment, tab }.writes() == Writes::Refused
     }
 
-    /// Turns the prod lock on or off for the next queries (the connection's environment changed).
-    pub fn set_prod_lock(&self, on: bool) {
-        self.prod_lock.store(on, std::sync::atomic::Ordering::SeqCst);
+    /// The connection's environment changed: the next queries follow the rules of the new one.
+    pub fn set_environment(&self, environment: Environment) {
+        *self.environment.write().unwrap_or_else(|e| e.into_inner()) = environment;
     }
 
     async fn connect_client(&self, database: &str) -> AppResult<Client> {

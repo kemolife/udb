@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
-import { defaultPort, defaultUser, engineLabel, isServer, pickSchema, prodLocked, quoteIdent, rollbackNote, scopeKey, splitTableKey, sqlDialectName, tableTitle, unlockQuestion } from './engine';
+import { describe, expect, it, vi } from 'vitest';
+import { asksBeforeRun, defaultPort, defaultUser, engineLabel, isServer, pickSchema, prodLocked, quoteIdent, rollbackNote, scopeKey, splitTableKey, sqlDialectName, tableTitle, unlockQuestion, writesRefused } from './engine';
 import type { DbObject, QueryResult } from './types';
 
 it('knows server engines', () => {
@@ -106,4 +106,23 @@ describe('rollback note', () => {
     expect(rollbackNote('mysql', [r(), r({ error: 'x' })])).toBeNull();
     expect(rollbackNote('sqlite', [r(), r({ error: 'x' })])).toBeNull();
   });
+});
+
+it('refuses writes only in a locked prod Postgres tab', () => {
+  expect(writesRefused({ engine: 'postgres', environment: 'prod' }, false)).toBe(true);
+  expect(writesRefused({ engine: 'postgres', environment: 'prod' }, true)).toBe(false);
+  expect(writesRefused({ engine: 'mysql', environment: 'prod' }, false)).toBe(false);
+});
+
+it('asks before a change on production, and parses the SQL only when the answer depends on it', async () => {
+  const reads = vi.fn(async () => true);
+  const changes = vi.fn(async () => false);
+  expect(await asksBeforeRun({ engine: 'mysql', environment: 'prod' }, false, changes)).toBe(true);
+  expect(await asksBeforeRun({ engine: 'mysql', environment: 'prod' }, false, reads)).toBe(false);
+  expect(await asksBeforeRun({ engine: 'postgres', environment: 'prod' }, true, changes)).toBe(true);
+  expect([reads.mock.calls.length, changes.mock.calls.length]).toEqual([1, 2]);
+  // locked tab, or not production: no call
+  expect(await asksBeforeRun({ engine: 'postgres', environment: 'prod' }, false, changes)).toBe(false);
+  expect(await asksBeforeRun({ engine: 'mysql', environment: 'staging' }, false, changes)).toBe(false);
+  expect(changes.mock.calls.length).toBe(2);
 });

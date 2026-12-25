@@ -1,0 +1,80 @@
+feature production_writes
+  "When a tab may change data, and when uDB asks first."
+
+use app
+
+given engine: Engine
+given environment: Environment
+// `unlocked` after "Unlock writes" in this tab, for the database it shows now
+given tab: locked | unlocked
+// The SQL of a run. Edits in the grid always go through the review dialog.
+given script: reads_only | changes_data
+
+decide protection: none | write_lock
+
+rule postgres_production
+  when engine is postgres and environment is prod
+  then write_lock
+  because "PostgreSQL itself can keep a production tab read-only."
+
+rule other_engines
+  when engine is not postgres
+  then none
+  because "Only PostgreSQL has the lock."
+
+rule outside_production
+  // no `is not prod` here: a new environment needs a decision of its own
+  when environment is local or dev or staging
+  then none
+  because "Data outside production may change freely."
+
+decide writes: allowed | refused
+
+rule tab_locked
+  when protection is write_lock and tab is locked
+  then refused
+  because "A production tab is read-only until the user unlocks it."
+
+rule tab_unlocked
+  when protection is write_lock and tab is unlocked
+  then allowed
+  because "The user unlocked writes in this tab. Other tabs stay read-only."
+
+rule no_lock
+  when protection is none
+  then allowed
+  because "There is no lock on this connection."
+
+decide question: none | production
+
+rule nothing_can_change
+  when writes is refused
+  then none
+  because "The server refuses the change, so there is nothing to confirm."
+
+rule only_reads
+  when script is reads_only
+  then none
+  because "Reading does not change production."
+
+rule not_production
+  when environment is local or dev or staging
+  then none
+  because "Only production asks before a change."
+
+rule change_on_production
+  when environment is prod and writes is allowed and script is changes_data
+  then production
+  because "On production the user confirms every run that changes data or schema."
+
+case "a change on production MySQL asks first"
+  when engine is mysql, environment is prod, script is changes_data
+  then production
+
+case "an unlocked PostgreSQL tab still asks"
+  when engine is postgres, environment is prod, tab is unlocked, script is changes_data
+  then production
+
+case "a locked PostgreSQL tab does not ask"
+  when engine is postgres, environment is prod, tab is locked
+  then none

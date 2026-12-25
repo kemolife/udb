@@ -4,6 +4,7 @@ pub mod cli;
 pub mod commands;
 pub mod drivers;
 pub mod error;
+pub mod features;
 pub mod manager;
 pub mod model;
 pub mod owner;

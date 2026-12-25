@@ -1,0 +1,7 @@
+words app
+  "Words that the rules share."
+
+type Engine: mysql | postgres | sqlite
+
+// Set for each connection
+type Environment: local | dev | staging | prod

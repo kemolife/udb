@@ -1,3 +1,4 @@
+import { protection, question, writes, type Script } from '../features/production_writes';
 import type { ConnectionConfig, DbObject, Engine, QueryResult } from './types';
 
 /** MySQL and PostgreSQL: a server with host, port, user, databases (SQLite is a file) */
@@ -29,7 +30,22 @@ export function sqlDialectName(e: Engine): 'mysql' | 'postgresql' | 'sqlite' {
 
 /** Prod Postgres runs every UI query read-only until the tab unlocks writes */
 export function prodLocked(c: Pick<ConnectionConfig, 'engine' | 'environment'>): boolean {
-  return c.engine === 'postgres' && c.environment === 'prod';
+  return protection({ engine: c.engine, environment: c.environment }) === 'write_lock';
+}
+
+/** True while this tab cannot change data. Rules: features/production_writes.feature.fel */
+export function writesRefused(c: Pick<ConnectionConfig, 'engine' | 'environment'>, unlocked: boolean): boolean {
+  return writes({ engine: c.engine, environment: c.environment, tab: unlocked ? 'unlocked' : 'locked' }) === 'refused';
+}
+
+/**
+ * True when a run must be confirmed because it changes production. `readsOnly` parses the SQL on the server,
+ * so it is called only when the answer depends on it.
+ */
+export async function asksBeforeRun(c: Pick<ConnectionConfig, 'engine' | 'environment'>, unlocked: boolean, readsOnly: () => Promise<boolean>): Promise<boolean> {
+  const asks = (script: Script) => question({ engine: c.engine, environment: c.environment, tab: unlocked ? 'unlocked' : 'locked', script }) === 'production';
+  if (asks('reads_only') === asks('changes_data')) return asks('changes_data');
+  return asks((await readsOnly()) ? 'reads_only' : 'changes_data');
 }
 
 /**

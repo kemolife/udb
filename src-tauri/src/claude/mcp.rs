@@ -5,8 +5,9 @@ use super::events::ChatEvent;
 use super::{ChatConfig, McpEndpoint};
 use crate::commands::AppState;
 use crate::error::{AppError, AppResult};
+use crate::features::ai_access::{Caller, Rows};
 use crate::manager::Session;
-use crate::model::{ClaudeAccess, ConnectionConfig, Engine, Environment};
+use crate::model::{ClaudeAccess, ConnectionConfig, Engine};
 use crate::readonly;
 use axum::body::Bytes;
 use axum::extract::{Path, State};
@@ -101,7 +102,7 @@ fn visible(state: &AppState, chat: &ChatConfig) -> Vec<ConnectionConfig> {
     chat.connection_ids
         .iter()
         .filter_map(|id| state.store.connection(id).ok())
-        .filter(|c| c.claude_access() != ClaudeAccess::Off)
+        .filter(ConnectionConfig::visible_to_ai)
         .collect()
 }
 
@@ -214,16 +215,18 @@ async fn run_tool(state: &AppState, chat_id: &str, name: &str, a: &ToolArgs) -> 
         }
         "run_select" => {
             let (c, s) = resolve(state, &chat, a).await?;
-            if c.claude_access() != ClaudeAccess::Data {
-                return Err(AppError::msg(format!("Connection \"{}\" allows schema only. Use list_tables and describe_table.", c.name)));
-            }
-            let sql = a.sql.as_deref().ok_or_else(|| AppError::msg("sql is required"))?;
-            readonly::check(sql, s.dialect())?; // refuse writes before bothering the user
+            let read = a.sql.as_deref().ok_or_else(|| AppError::msg("sql is required")).and_then(|sql| readonly::check(sql, s.dialect()).map(|_| sql));
+            let ask = match c.ai_rows(Caller::Chat, read.is_ok()) {
+                Rows::RefuseAccess => return Err(AppError::msg(format!("Connection \"{}\" allows schema only. Use list_tables and describe_table.", c.name))),
+                Rows::AskFirst => true,
+                Rows::RefuseStatement | Rows::Run => false,
+            };
+            let sql = read?; // whatever the rules say, a statement that failed the check never runs
             let db = database(&chat, &c, a);
             let schema = active_schema(state, &c, a.schema.as_deref());
             readonly::blocked_schema(schema.as_deref())?; // None for MySQL and SQLite
             guard(&s, db.as_deref()).await?;
-            if c.environment == Environment::Prod
+            if ask
                 && !state.claude.approvals.ask(&state.claude.hub, chat_id, &c.id, &c.name, sql, APPROVAL_TIMEOUT).await
             {
                 return Err(AppError::msg("The user did not allow this query."));
@@ -247,7 +250,7 @@ async fn resolve(state: &AppState, chat: &ChatConfig, a: &ToolArgs) -> AppResult
         return Err(not_available());
     }
     let config = state.store.connection(id).map_err(|_| not_available())?;
-    if config.claude_access() == ClaudeAccess::Off {
+    if !config.visible_to_ai() {
         return Err(not_available());
     }
     let session = state.manager.get(id).await.map_err(|_| AppError::msg(format!("Connection \"{}\" is not open in uDB.", config.name)))?;

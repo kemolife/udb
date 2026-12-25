@@ -1,7 +1,7 @@
 //! Helpers shared by the Postgres tests (they need ROWLINE_TEST_POSTGRES).
 
 use super::{PostgresParams, PostgresSession};
-use crate::model::TlsMode;
+use crate::model::{Environment, TlsMode};
 
 pub(crate) struct Params {
     pub host: String,
@@ -20,7 +20,7 @@ impl Params {
             password: Some(&self.password),
             database: Some(&self.database),
             tls: TlsMode::Off,
-            prod_lock,
+            environment: if prod_lock { Environment::Prod } else { Environment::Local },
         }
     }
 }

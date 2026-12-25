@@ -21,7 +21,7 @@ import { columnMeta } from '../lib/columns';
 import { canOpenInEditor } from '../lib/fieldValues';
 import { exportRows } from '../lib/export';
 import { compileFilter, ruleForValue, type FilterRule } from '../lib/filters';
-import { isServer, prodLocked, splitTableKey } from '../lib/engine';
+import { isServer, prodLocked, splitTableKey, writesRefused } from '../lib/engine';
 import { structureWithKeys } from '../lib/virtualKeys';
 import { useReferencing, useSchema, useVirtualKeys } from '../store/schema';
 import type { Relation } from '../lib/diagram';
@@ -57,7 +57,7 @@ export default function DataTab({ tab, active }: { tab: TableTab; active: boolea
   const schema = engine === 'postgres' ? (tab.schema ?? null) : null;
   // prod Postgres: everything runs read-only until this tab unlocks writes
   const unlocked = !!tab.writesUnlocked;
-  const locked = prodLocked(session.config) && !unlocked;
+  const locked = writesRefused(session.config, unlocked);
   /** Postgres calls carry the schema and the unlock; MySQL and SQLite calls stay as they were */
   const pgOpts = engine === 'postgres' ? { schema, unlocked } : {};
   // read when a load starts; unlocking does not reload the rows

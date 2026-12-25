@@ -1,3 +1,5 @@
+import { access } from '../features/ai_access';
+
 // Mirrors src-tauri/src/model.rs
 export type Engine = 'mysql' | 'sqlite' | 'postgres';
 export type Environment = 'local' | 'dev' | 'staging' | 'prod';
@@ -166,9 +168,9 @@ export interface HistoryEntry {
   rows?: number;
 }
 
-/** Production defaults to schema only, every other environment to data (mirrors ConnectionConfig::claude_access). */
+/** The setting, or the default for the environment. Rules: features/ai_access.feature.fel */
 export function effectiveClaudeAccess(c: Pick<ConnectionConfig, 'claudeAccess' | 'environment'>): ClaudeAccess {
-  return c.claudeAccess ?? (c.environment === 'prod' ? 'schema' : 'data');
+  return access({ environment: c.environment, setting: c.claudeAccess ?? 'not_set' });
 }
 
 export interface ClaudeStatus {

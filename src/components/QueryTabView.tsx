@@ -8,7 +8,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { format as formatSql } from 'sql-formatter';
 import { api, confirmDialog, pickSavePath } from '../lib/api';
 import { codeMirrorDialect } from '../lib/cmDialect';
-import { isServer, prodLocked, sqlDialectName } from '../lib/engine';
+import { asksBeforeRun, isServer, prodLocked, sqlDialectName } from '../lib/engine';
 import { setStatements, statementGutter, statementsField, toEditorStatements } from '../lib/statementGutter';
 import { lintStatement, searchPathTables, updatesAllRows } from '../lib/sqlAssist';
 import { linter, lintGutter, type Diagnostic } from '@codemirror/lint';
@@ -49,7 +49,6 @@ export default function QueryTabView({ tab, active }: { tab: QueryTab; active: b
   // prod Postgres: the editor runs read-only until this tab unlocks writes
   // the unlock holds only for the database and schema it was given for (the editor follows the picker)
   const unlocked = queryTabUnlocked(tab, session);
-  const locked = prodLocked(session.config) && !unlocked;
 
   const [sql, setSql] = useState(tab.sql);
   const [running, setRunning] = useState(false);
@@ -106,7 +105,7 @@ export default function QueryTabView({ tab, active }: { tab: QueryTab; active: b
       const allRows = (await api.splitStatements(text, engine)).map((p) => p.text).filter(updatesAllRows);
       if (allRows.length && !(await confirmDialog(`This changes EVERY row (no WHERE):\n\n${allRows.map((t) => t.slice(0, 200)).join('\n\n')}\n\nRun it?`, { title: 'No WHERE', danger: true }))) return;
       // a locked tab runs read-only on the server, so nothing can change: no question needed
-      if (session.config.environment === 'prod' && !locked && !(await api.isReadOnly(text, engine))) {
+      if (await asksBeforeRun(session.config, unlocked, () => api.isReadOnly(text, engine))) {
         if (!(await confirmDialog('This is a PRODUCTION connection and the SQL changes data or schema.\n\nRun it?', { title: 'Production', danger: true }))) return;
       }
       setRunning(true);
@@ -141,7 +140,7 @@ export default function QueryTabView({ tab, active }: { tab: QueryTab; active: b
       });
       setRunning(false);
     },
-    [running, session.config.environment, locked, engine, id, tab.id, database, pgSchema, unlocked, maxRows, refreshObjects],
+    [running, session.config, engine, id, tab.id, database, pgSchema, unlocked, maxRows, refreshObjects],
   );
 
   const run = useCallback(
