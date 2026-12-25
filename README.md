@@ -292,12 +292,14 @@ dev bridge.
 
 ### Rules in FEL
 
+To read the rules, open [docs/features](docs/features). These pages, like the code, are compiled from `features/`.
+
 `features/ai_access.feature.fel` decides what Claude and `udb` may do with a connection, and
 `features/production_writes.feature.fel` when a tab may change data. Change a rule there, never in the compiled
 files, then compile it with [FEL](https://github.com/kemolife/FEL-language):
 
 ```bash
-./scripts/features.sh          # .fel → Rust and TypeScript; refuses rules with gaps or contradictions
+./scripts/features.sh          # .fel → Rust, TypeScript and docs/features; refuses rules with gaps or contradictions
 ./scripts/features.sh --check  # fails if the compiled files do not match the rules
 ./scripts/features.sh --diff   # what the rules decide differently since origin/main, for a review
 ```

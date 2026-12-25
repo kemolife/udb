@@ -3,15 +3,16 @@ feature ai_access
 
 use app
 
-// Who asks: the Claude panel in the app, or an agent in a terminal
 given caller: chat | udb
+  "Who asks: the Claude panel in the app, or an agent in a terminal."
 given environment: Environment
-// "Claude access" in the connection settings
 given setting: not_set | data | schema | off
-// `one_read` is a single statement that readonly.rs accepts
+  "Claude access in the connection settings."
 given statement: one_read | other
+  "`one_read` is a single statement that only reads."
 
 decide access: data | schema | off
+  "How much of a connection Claude and `udb` may see."
 
 rule chosen_data
   when setting is data
@@ -40,6 +41,7 @@ rule other_default
   because "Outside production Claude can read rows without any setup."
 
 decide connection: visible | hidden
+  "Whether Claude and `udb` know that the connection exists."
 
 rule closed
   when access is off
@@ -52,6 +54,7 @@ rule open
   because "Tables and columns can be read with schema only as well."
 
 decide rows: run | ask_first | refuse_access | refuse_statement
+  "What happens with a query of Claude or `udb`."
 
 rule rows_closed
   when access is not data

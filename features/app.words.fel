@@ -3,5 +3,5 @@ words app
 
 type Engine: mysql | postgres | sqlite
 
-// Set for each connection
 type Environment: local | dev | staging | prod
+  "Set for each connection."

@@ -5,12 +5,13 @@ use app
 
 given engine: Engine
 given environment: Environment
-// `unlocked` after "Unlock writes" in this tab, for the database it shows now
 given tab: locked | unlocked
-// The SQL of a run. Edits in the grid always go through the review dialog.
+  "`unlocked` after the user clicks Unlock writes in this tab, for the database it shows now."
 given script: reads_only | changes_data
+  "The SQL of a run. Edits in the grid always go through the review dialog."
 
 decide protection: none | write_lock
+  "Whether tabs of this connection start read-only."
 
 rule postgres_production
   when engine is postgres and environment is prod
@@ -29,6 +30,7 @@ rule outside_production
   because "Data outside production may change freely."
 
 decide writes: allowed | refused
+  "Whether this tab may change data now."
 
 rule tab_locked
   when protection is write_lock and tab is locked
@@ -46,6 +48,7 @@ rule no_lock
   because "There is no lock on this connection."
 
 decide question: none | production
+  "Whether uDB asks before it runs the SQL."
 
 rule nothing_can_change
   when writes is refused
