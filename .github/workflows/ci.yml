@@ -1,0 +1,128 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+# a new push to a pull request stops the run of the old one
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_VERSION: "1.97.1"
+  # the commit of https://github.com/kemolife/FEL-language that compiled the files in src/features and src-tauri/src/features
+  FEL_REV: cc09e908567a1173a0b5dc45fb243b280136fe94
+
+jobs:
+  frontend:
+    name: Frontend
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Types and build
+        run: npm run build
+      - run: npm test
+
+  backend:
+    name: Backend with MySQL and PostgreSQL
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # the databases start while the code compiles
+      - name: Start the test databases
+        working-directory: dev/docker
+        run: |
+          printf 'DB_NAME=shop\nDB_USER=dev\nDB_PASSWORD=test-only\n' > .env
+          docker compose up -d
+      - name: Install system libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libssl-dev librsvg2-dev zsh
+      - name: Install Rust
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal --component clippy
+          rustup default "$RUST_VERSION"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: src-tauri
+      - name: Clippy
+        working-directory: src-tauri
+        run: cargo clippy --locked --all-targets --all-features -- -D warnings
+      - name: Wait for the databases
+        working-directory: dev/docker
+        run: docker compose up -d --wait --wait-timeout 120
+      - name: Tests
+        run: ./scripts/test-rust.sh --locked
+      - name: Database logs
+        if: failure()
+        working-directory: dev/docker
+        run: docker compose logs --tail 100
+
+  rules:
+    name: Rules in FEL
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # the rules are compared with the target branch
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: fel
+        with:
+          path: ~/fel
+          key: fel-${{ runner.os }}-${{ env.FEL_REV }}
+      - name: Build fel
+        if: steps.fel.outputs.cache-hit != 'true'
+        run: cargo install --locked --git https://github.com/kemolife/FEL-language --rev "$FEL_REV" --no-default-features --root ~/fel fel-cli
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends zsh
+      - name: The rules are complete and the compiled files match them
+        run: FEL=~/fel/bin/fel ./scripts/features.sh --check
+      - name: Show what the rules decide differently
+        if: github.event_name == 'pull_request'
+        env:
+          BASE: origin/${{ github.base_ref }}
+        run: |
+          {
+            echo "### What the rules decide differently"
+            echo '```text'
+            FEL=~/fel/bin/fel ./scripts/features.sh --diff "$BASE" 2>&1 || echo "The versions cannot be compared."
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+  app:
+    name: macOS app
+    runs-on: macos-26
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+      - name: Install Rust
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal
+          rustup default "$RUST_VERSION"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: src-tauri
+      - run: npm ci
+      - name: Build the app
+        run: npx tauri build --debug --bundles app
+      # without the databases: these tests already ran on Linux
+      - name: Tests
+        working-directory: src-tauri
+        run: cargo test --locked --lib

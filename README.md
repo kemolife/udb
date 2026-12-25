@@ -323,6 +323,19 @@ when `ROWLINE_TEST_POSTGRES` (same form) is set.
 cd dev/docker && docker compose up -d   # MySQL 8.4 on 127.0.0.1:13306 and PostgreSQL 16 on 127.0.0.1:15432, each with a small `shop` database
 ```
 
+### CI
+
+Every pull request runs `.github/workflows/ci.yml`:
+
+| Check | What it does |
+| --- | --- |
+| Frontend | Types, build and Vitest |
+| Backend with MySQL and PostgreSQL | Clippy without warnings, and the Rust tests with both databases from `dev/docker` |
+| Rules in FEL | `features.sh --check`. The summary of the run shows what the rules decide differently from the target branch |
+| macOS app | Builds the app and runs the Rust tests on macOS |
+
+`FEL_REV` in the workflow is the commit of FEL that the check uses. Compile `features/` with the same version.
+
 ## Build
 
 See [Install](#install) for the release build and [Update](#update) to replace an installed app.
