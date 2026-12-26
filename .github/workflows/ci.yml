@@ -17,7 +17,7 @@ env:
   CARGO_TERM_COLOR: always
   RUST_VERSION: "1.97.1"
   # the commit of https://github.com/kemolife/FEL-language that compiled the files in src/features and src-tauri/src/features
-  FEL_REV: cc09e908567a1173a0b5dc45fb243b280136fe94
+  FEL_REV: e094b850f8a0eb0385891c8ee6368b73d2707fd0
 
 jobs:
   frontend:
