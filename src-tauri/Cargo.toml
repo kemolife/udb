@@ -55,5 +55,5 @@ tempfile = "3"
 reqwest = { version = "0.12", default-features = false, features = ["json"] }
 
 [lints.clippy]
-# nested `if`s are fine
+# In edition 2024 Clippy wants `if let … && …` chains here. They get long, so nested `if`s stay.
 collapsible_if = "allow"

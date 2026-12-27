@@ -216,12 +216,13 @@ async fn run_tool(state: &AppState, chat_id: &str, name: &str, a: &ToolArgs) -> 
         "run_select" => {
             let (c, s) = resolve(state, &chat, a).await?;
             let read = a.sql.as_deref().ok_or_else(|| AppError::msg("sql is required")).and_then(|sql| readonly::check(sql, s.dialect()).map(|_| sql));
-            let ask = match c.ai_rows(Caller::Chat, read.is_ok()) {
+            let ask = match c.ai_rows(Caller::Chat, readonly::statement(&read)) {
                 Rows::RefuseAccess => return Err(AppError::msg(format!("Connection \"{}\" allows schema only. Use list_tables and describe_table.", c.name))),
                 Rows::AskFirst => true,
-                Rows::RefuseStatement | Rows::Run => false,
+                Rows::RefuseStatement => return Err(readonly::refused(read)),
+                Rows::Run => false,
             };
-            let sql = read?; // whatever the rules say, a statement that failed the check never runs
+            let sql = read?; // the rules refused it already if it failed the check
             let db = database(&chat, &c, a);
             let schema = active_schema(state, &c, a.schema.as_deref());
             readonly::blocked_place(c.engine, db.as_deref(), schema.as_deref())?;

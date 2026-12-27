@@ -85,20 +85,16 @@ pub struct TypedTextInput {
 
 impl TypedTextInput {
     pub fn typed_text(&self) -> TypedText {
-        // not_binary: The app has the whole value. For `maybe_binary` the SQLite driver looks at the row itself and asks again.
-        if self.content != Content::Binary {
-            return TypedText::Accepted;
+        match (self.engine, self.content, self.row) {
+            // not_binary: The app has the whole value. For `maybe_binary` the SQLite driver looks at the row itself and asks again.
+            (_, Content::Text | Content::Json | Content::Number | Content::Time | Content::Choice | Content::MaybeBinary | Content::Other, _) => TypedText::Accepted,
+            // existing_binary: The app only has a short preview of a binary value. Saving it would replace the content.
+            (_, Content::Binary, Row::Existing) => TypedText::Refused,
+            // new_binary: A new row has no content that could be lost.
+            (Engine::Mysql | Engine::Sqlite, Content::Binary, Row::New) => TypedText::Accepted,
+            // new_binary_postgres: PostgreSQL has always refused this in uDB. MySQL and SQLite accept it.
+            (Engine::Postgres, Content::Binary, Row::New) => TypedText::Refused,
         }
-        // existing_binary: The app only has a short preview of a binary value. Saving it would replace the content.
-        if self.content == Content::Binary && self.row == Row::Existing {
-            return TypedText::Refused;
-        }
-        // new_binary: A new row has no content that could be lost.
-        if self.content == Content::Binary && self.row == Row::New && (self.engine == Engine::Mysql || self.engine == Engine::Sqlite) {
-            return TypedText::Accepted;
-        }
-        // new_binary_postgres: PostgreSQL has always refused this in uDB. MySQL and SQLite accept it.
-        TypedText::Refused
     }
 }
 
@@ -109,12 +105,12 @@ pub struct LargeEditorInput {
 
 impl LargeEditorInput {
     pub fn large_editor(&self) -> LargeEditor {
-        // long_values: These values can be long.
-        if self.content == Content::Text || self.content == Content::Json || self.content == Content::Other {
-            return LargeEditor::Offered;
+        match self.content {
+            // long_values: These values can be long.
+            Content::Text | Content::Json | Content::Other => LargeEditor::Offered,
+            // short_or_binary: The value is short, comes from a menu or is only a preview.
+            Content::Number | Content::Time | Content::Choice | Content::Binary | Content::MaybeBinary => LargeEditor::Hidden,
         }
-        // short_or_binary: The value is short, comes from a menu or is only a preview.
-        LargeEditor::Hidden
     }
 }
 
@@ -126,16 +122,16 @@ pub struct SetNullInput {
 
 impl SetNullInput {
     pub fn set_null(&self) -> SetNull {
-        // null_fits: The column may be empty.
-        if self.empty == Empty::Allowed && self.key == Key::Ordinary {
-            return SetNull::Offered;
+        // several rules may apply, and the first one decides
+        #[allow(unreachable_patterns)]
+        match (self.empty, self.key) {
+            // null_fits: The column may be empty.
+            (Empty::Allowed, Key::Ordinary) => SetNull::Offered,
+            // null_forbidden: The database would refuse NULL.
+            (Empty::Forbidden, _) => SetNull::Hidden,
+            // null_in_key: A row is found by its key, so the key is never empty.
+            (_, Key::PartOfKey) => SetNull::Hidden,
         }
-        // null_forbidden: The database would refuse NULL.
-        if self.empty == Empty::Forbidden {
-            return SetNull::Hidden;
-        }
-        // null_in_key: A row is found by its key, so the key is never empty.
-        SetNull::Hidden
     }
 }
 
@@ -149,16 +145,17 @@ pub struct SetDefaultInput {
 
 impl SetDefaultInput {
     pub fn set_default(&self) -> SetDefault {
-        // no_default: There is no default to use.
-        if self.default == Default::None && self.empty == Empty::Forbidden {
-            return SetDefault::Hidden;
+        // several rules may apply, and the first one decides
+        #[allow(unreachable_patterns)]
+        match (self.engine, self.row, self.empty, self.default) {
+            // no_default: There is no default to use.
+            (_, _, Empty::Forbidden, Default::None) => SetDefault::Hidden,
+            // sqlite_existing_row: SQLite cannot set an existing value back to its default.
+            (Engine::Sqlite, Row::Existing, _, _) => SetDefault::Hidden,
+            // default_exists: The column has a default. Without a stated one it is NULL.
+            (_, _, _, Default::Stated)
+            | (_, _, Empty::Allowed, _) => SetDefault::Offered,
         }
-        // sqlite_existing_row: SQLite cannot set an existing value back to its default.
-        if self.engine == Engine::Sqlite && self.row == Row::Existing {
-            return SetDefault::Hidden;
-        }
-        // default_exists: The column has a default. Without a stated one it is NULL.
-        SetDefault::Offered
     }
 }
 
@@ -172,24 +169,20 @@ pub struct SetEmptyInput {
 impl SetEmptyInput {
     pub fn set_empty(&self) -> SetEmpty {
         let typed_text = TypedTextInput { engine: self.engine, content: self.content, row: self.row }.typed_text();
-        // empty_text: An empty text is a valid value here.
-        if typed_text == TypedText::Accepted && (self.content == Content::Text || self.content == Content::Binary || self.content == Content::MaybeBinary) {
-            return SetEmpty::Offered;
+        // several rules may apply, and the first one decides
+        #[allow(unreachable_patterns)]
+        match (self.engine, self.content, typed_text) {
+            // empty_text: An empty text is a valid value here.
+            (_, Content::Text | Content::Binary | Content::MaybeBinary, TypedText::Accepted) => SetEmpty::Offered,
+            // empty_json_sqlite: SQLite takes any text in a JSON column.
+            (Engine::Sqlite, Content::Json, _) => SetEmpty::Offered,
+            // empty_json: An empty text is not valid JSON, so the database would refuse it.
+            (Engine::Mysql | Engine::Postgres, Content::Json, _) => SetEmpty::Hidden,
+            // empty_makes_no_sense: An empty text is not a value of this type.
+            (_, Content::Number | Content::Time | Content::Choice | Content::Other, _) => SetEmpty::Hidden,
+            // empty_binary: Text cannot be saved into this cell.
+            (_, _, TypedText::Refused) => SetEmpty::Hidden,
         }
-        // empty_json_sqlite: SQLite takes any text in a JSON column.
-        if self.content == Content::Json && self.engine == Engine::Sqlite {
-            return SetEmpty::Offered;
-        }
-        // empty_json: An empty text is not valid JSON, so the database would refuse it.
-        if self.content == Content::Json && (self.engine == Engine::Mysql || self.engine == Engine::Postgres) {
-            return SetEmpty::Hidden;
-        }
-        // empty_makes_no_sense: An empty text is not a value of this type.
-        if self.content == Content::Number || self.content == Content::Time || self.content == Content::Choice || self.content == Content::Other {
-            return SetEmpty::Hidden;
-        }
-        // empty_binary: Text cannot be saved into this cell.
-        SetEmpty::Hidden
     }
 }
 
@@ -203,15 +196,15 @@ pub struct LoadFileInput {
 impl LoadFileInput {
     pub fn load_file(&self) -> LoadFile {
         let typed_text = TypedTextInput { engine: self.engine, content: self.content, row: self.row }.typed_text();
-        // file_as_text: The text of the file becomes the value.
-        if typed_text == TypedText::Accepted && (self.content == Content::Text || self.content == Content::Json || self.content == Content::Other || self.content == Content::Binary || self.content == Content::MaybeBinary) {
-            return LoadFile::Offered;
+        // several rules may apply, and the first one decides
+        #[allow(unreachable_patterns)]
+        match (self.content, typed_text) {
+            // file_as_text: The text of the file becomes the value.
+            (Content::Text | Content::Json | Content::Binary | Content::MaybeBinary | Content::Other, TypedText::Accepted) => LoadFile::Offered,
+            // file_makes_no_sense: These values are short or come from a menu.
+            (Content::Number | Content::Time | Content::Choice, _) => LoadFile::Hidden,
+            // file_binary: Text cannot be saved into this cell.
+            (_, TypedText::Refused) => LoadFile::Hidden,
         }
-        // file_makes_no_sense: These values are short or come from a menu.
-        if self.content == Content::Number || self.content == Content::Time || self.content == Content::Choice {
-            return LoadFile::Hidden;
-        }
-        // file_binary: Text cannot be saved into this cell.
-        LoadFile::Hidden
     }
 }

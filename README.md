@@ -315,6 +315,9 @@ the typed text, and `features/ai_system_data.feature.fel` which system data Clau
 Change a rule there, never in the compiled files, then compile it with [FEL](https://github.com/kemolife/FEL-language):
 
 ```bash
+rev=$(sed -n 's/^commit=//p' features/fel.version)
+cargo install --locked --git https://github.com/kemolife/FEL-language --rev "$rev" fel-cli   # once per version
+
 ./scripts/features.sh          # .fel → Rust, TypeScript and docs/features; refuses rules with gaps or contradictions
 ./scripts/features.sh --check  # fails if the compiled files do not match the rules
 ./scripts/features.sh --diff   # what the rules decide differently since origin/main, for a review
@@ -322,6 +325,7 @@ Change a rule there, never in the compiled files, then compile it with [FEL](htt
 
 `features/app.words.fel` holds the lists that the rules share, such as the environments. A new environment does
 not compile until the rules say what Claude may read and what a tab may change there. The compiled files are in git, so you need `fel` only to change a rule. The app and its interface use the same rules.
+[Why uDB uses FEL](docs/adr/0001-business-rules-in-fel.md), and what happens if FEL stops.
 
 ## Test
 
@@ -347,9 +351,9 @@ Every pull request runs `.github/workflows/ci.yml`:
 | Frontend | Types, build and Vitest |
 | Backend with MySQL and PostgreSQL | Clippy without warnings, and the Rust tests with both databases from `dev/docker` |
 | Rules in FEL | `features.sh --check`. The summary of the run shows what the rules decide differently from the target branch |
-| macOS app | Builds the app and runs the Rust tests on macOS |
+| macOS app | Builds the app and runs the Rust tests on macOS. Runs on `main`, and on a pull request that changes dependencies, packaging or CI |
 
-`FEL_REV` in the workflow is the commit of FEL that the check uses. Compile `features/` with the same version.
+`rust-toolchain.toml` sets the Rust version and `features/fel.version` the FEL version, for CI and for your computer.
 
 ## Build
 

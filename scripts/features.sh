@@ -2,10 +2,17 @@
 # Compiles features/*.fel to Rust, TypeScript and pages in docs/features.
 #   --check       writes nothing and fails if a file is out of date
 #   --diff [REF]  shows what the rules decide differently since REF (default: origin/main)
-# Needs `fel` (https://github.com/kemolife/FEL-language) in PATH, or its path in FEL.
+# Needs `fel` in PATH, or its path in FEL. features/fel.version says which version, and how to get it is in the README.
 set -eu
 cd "$(dirname "$0")/.."
 fel=${FEL:-fel}
+
+want=$(sed -n 's/^version=//p' features/fel.version)
+have=$("$fel" --version 2>/dev/null) || have="no version"
+if [ "$have" != "fel $want" ]; then
+  echo "The rules need fel $want, but \`$fel\` is: $have. See \"Rules in FEL\" in the README." >&2
+  exit 1
+fi
 
 if [ "${1:-}" = --diff ]; then
   ref=${2:-origin/main}

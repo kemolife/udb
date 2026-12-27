@@ -1,11 +1,22 @@
 //! Guards for queries that Claude runs: one read-only statement, small results.
 
 use crate::error::{AppError, AppResult};
+use crate::features::ai_access::Statement;
 use crate::features::ai_system_data::{Login, Place, Reading, ReadingInput};
 use crate::model::{Engine, QueryResult};
 use crate::sqlgen::{self, Dialect};
 use serde_json::Value;
 use std::time::Duration;
+
+/// What `check` said about a statement, for the rules in features/ai_access.feature.fel
+pub fn statement<T>(check: &AppResult<T>) -> Statement {
+    if check.is_ok() { Statement::OneRead } else { Statement::Other }
+}
+
+/// The error of a statement that the rules refuse because it is not one read
+pub fn refused<T>(check: AppResult<T>) -> AppError {
+    check.err().unwrap_or_else(|| AppError::msg("Only one read-only statement is allowed."))
+}
 
 pub const MAX_ROWS: usize = 200;
 pub const MAX_VALUE_CHARS: usize = 2048;

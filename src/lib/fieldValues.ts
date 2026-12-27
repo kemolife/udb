@@ -90,7 +90,8 @@ export function prettyJson(text: string): string | null {
 
 /** Columns whose values reach the app as a hex preview, not their content: never edited as text. */
 export function isBinaryType(type: string, engine: Engine): boolean {
-  return ENGINES[engine].types.binary.test(type);
+  const content = contentOf(type, engine);
+  return content === 'binary' || content === 'maybe_binary';
 }
 
 /** JSON columns whose database refuses invalid JSON */

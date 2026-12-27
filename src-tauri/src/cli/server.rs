@@ -236,21 +236,17 @@ async fn query(state: &AppState, req: &Request) -> Value {
     };
     // the rule check comes first: a write never reaches the database
     let read = readonly::check(&sql, s.dialect());
-    let refused = match c.ai_rows(Caller::Udb, read.is_ok()) {
-        Rows::RefuseAccess => Some(format!(
+    let allowed = match c.ai_rows(Caller::Udb, readonly::statement(&read)) {
+        Rows::RefuseAccess => Err(AppError::msg(format!(
             "Connection \"{}\" allows schema only for AI (Claude access: Schema). Use `udb tables` / `describe`, or set Claude access to Data in the connection settings.",
             c.name
-        )),
-        // a terminal has no place to ask
-        Rows::AskFirst => Some(format!("Queries on \"{}\" need your approval, and `udb` cannot ask for it. Use the Claude panel in uDB.", c.name)),
-        Rows::RefuseStatement | Rows::Run => None,
+        ))),
+        // a `never` in the rules excludes this
+        Rows::AskFirst => Err(AppError::msg(format!("Queries on \"{}\" need your approval, and `udb` cannot ask for it. Use the Claude panel in uDB.", c.name))),
+        Rows::RefuseStatement => Err(readonly::refused(read)),
+        Rows::Run => read,
     };
-    if let Some(e) = refused.map(AppError::msg) {
-        log(false, Some(format!("Blocked: {e}")), None);
-        return blocked(e);
-    }
-    // whatever the rules say, a statement that failed the check never runs
-    let statement = match read {
+    let statement = match allowed {
         Ok(st) => st,
         Err(e) => {
             log(false, Some(format!("Blocked: {e}")), None);

@@ -1,0 +1,4 @@
+# The version of FEL that compiles the rules, and its commit in https://github.com/kemolife/FEL-language.
+# scripts/features.sh refuses another version, and CI builds this commit.
+version=0.2.0
+commit=03061ff049965b96eda561a15edf320791f092b8

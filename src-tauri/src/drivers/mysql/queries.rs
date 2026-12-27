@@ -1,7 +1,8 @@
 //! Reading and changing data on a MySQL session.
 
 use crate::error::{AppError, AppResult};
-use crate::features::{app, binary_takes_text, cell_edit};
+use crate::drivers::binary_takes_text;
+use crate::features::{app, cell_edit};
 use crate::model::*;
 use crate::sqlgen::{self, Dialect};
 use mysql_async::prelude::*;

@@ -15,9 +15,6 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
-  RUST_VERSION: "1.97.1"
-  # the commit of https://github.com/kemolife/FEL-language that compiled the files in src/features and src-tauri/src/features
-  FEL_REV: e094b850f8a0eb0385891c8ee6368b73d2707fd0
 
 jobs:
   frontend:
@@ -50,11 +47,9 @@ jobs:
       - name: Install system libraries
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libssl-dev librsvg2-dev zsh
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libssl-dev librsvg2-dev
       - name: Install Rust
-        run: |
-          rustup toolchain install "$RUST_VERSION" --profile minimal --component clippy
-          rustup default "$RUST_VERSION"
+        run: rustup toolchain install # the version in rust-toolchain.toml
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: src-tauri
@@ -83,10 +78,12 @@ jobs:
         id: fel
         with:
           path: ~/fel
-          key: fel-${{ runner.os }}-${{ env.FEL_REV }}
+          key: fel-${{ runner.os }}-${{ hashFiles('features/fel.version') }}
       - name: Build fel
         if: steps.fel.outputs.cache-hit != 'true'
-        run: cargo install --locked --git https://github.com/kemolife/FEL-language --rev "$FEL_REV" --no-default-features --root ~/fel fel-cli
+        run: |
+          rev=$(sed -n 's/^commit=//p' features/fel.version)
+          cargo install --locked --git https://github.com/kemolife/FEL-language --rev "$rev" --root ~/fel fel-cli
       - name: The rules are complete and the compiled files match them
         run: FEL=~/fel/bin/fel ./scripts/features.sh --check
       - name: Show what the rules decide differently
@@ -101,8 +98,33 @@ jobs:
             echo '```'
           } | tee -a "$GITHUB_STEP_SUMMARY"
 
+  # macOS runners are few and slow: a pull request waits for one only if it can break the macOS build
+  packaging:
+    name: Does the macOS build change?
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      changed: ${{ steps.files.outputs.changed }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - id: files
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || '' }}
+        run: |
+          changed=true
+          if [ -n "$BASE" ] && git diff --quiet "$BASE...HEAD" -- package.json package-lock.json vite.config.ts \
+            rust-toolchain.toml .github/workflows src-tauri/Cargo.toml src-tauri/Cargo.lock src-tauri/build.rs \
+            src-tauri/tauri.conf.json src-tauri/capabilities src-tauri/icons; then
+            changed=false
+          fi
+          echo "changed=$changed" | tee -a "$GITHUB_OUTPUT"
+
   app:
     name: macOS app
+    needs: packaging
+    if: needs.packaging.outputs.changed == 'true'
     runs-on: macos-26
     timeout-minutes: 40
     steps:
@@ -112,9 +134,7 @@ jobs:
           node-version: 24
           cache: npm
       - name: Install Rust
-        run: |
-          rustup toolchain install "$RUST_VERSION" --profile minimal
-          rustup default "$RUST_VERSION"
+        run: rustup toolchain install # the version in rust-toolchain.toml
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: src-tauri

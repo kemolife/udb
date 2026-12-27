@@ -30,12 +30,7 @@ export function sqlDialectName(e: Engine) {
   return ENGINES[e].sql.formatter;
 }
 
-/** Engines whose prod tabs start read-only: their calls carry the unlock of the tab */
-export function hasWriteLock(engine: Engine): boolean {
-  return protection({ engine, environment: 'prod' }) === 'write_lock';
-}
-
-/** Prod Postgres runs every UI query read-only until the tab unlocks writes */
+/** Prod Postgres runs every UI query read-only until the tab unlocks writes. Calls on such a connection carry the unlock. */
 export function prodLocked(c: Pick<ConnectionConfig, 'engine' | 'environment'>): boolean {
   return protection({ engine: c.engine, environment: c.environment }) === 'write_lock';
 }

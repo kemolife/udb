@@ -23,7 +23,7 @@ import { canOpenInEditor, canSetNull } from '../lib/fieldValues';
 import { exportRows, formatRows } from '../lib/export';
 import { compileFilter, ruleForValue, type FilterRule } from '../lib/filters';
 import { editing, note } from '../features/table_editing';
-import { hasWriteLock, isServer, prodLocked, splitTableKey, writesRefused } from '../lib/engine';
+import { isServer, prodLocked, splitTableKey, writesRefused } from '../lib/engine';
 import { ENGINES } from '../lib/engineConfig';
 import { structureWithKeys } from '../lib/virtualKeys';
 import { useReferencing, useSchema, useVirtualKeys } from '../store/schema';
@@ -57,14 +57,14 @@ export default function DataTab({ tab, active }: { tab: TableTab; active: boolea
   const id = session.connectionId;
   const engine = session.config.engine;
   const { schemas } = ENGINES[engine];
-  const writeLock = hasWriteLock(engine);
+  const writeLock = prodLocked(session.config);
   const database = isServer(engine) ? tab.database : null;
   // Postgres: the tab's own schema (null = the server default, `public`); MySQL and SQLite have none
   const schema = schemas ? (tab.schema ?? null) : null;
   // prod Postgres: everything runs read-only until this tab unlocks writes
   const unlocked = !!tab.writesUnlocked;
   const locked = writesRefused(session.config, unlocked);
-  /** the schema and the unlock go along only where the engine has them */
+  /** the schema and the unlock go along only where the connection has them */
   const writeOpts = { ...(schemas ? { schema } : {}), ...(writeLock ? { unlocked } : {}) };
   // read when a load starts; unlocking does not reload the rows
   const unlockedRef = useRef(unlocked);
