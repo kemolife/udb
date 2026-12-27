@@ -22,6 +22,7 @@ import { canOpenInEditor } from '../lib/fieldValues';
 import { exportRows } from '../lib/export';
 import { compileFilter, ruleForValue, type FilterRule } from '../lib/filters';
 import { isServer, prodLocked, splitTableKey } from '../lib/engine';
+import { ENGINES } from '../lib/engineConfig';
 import { structureWithKeys } from '../lib/virtualKeys';
 import { useReferencing, useSchema, useVirtualKeys } from '../store/schema';
 import type { Relation } from '../lib/diagram';
@@ -54,14 +55,15 @@ export default function DataTab({ tab, active }: { tab: TableTab; active: boolea
   const toggleRowPanel = useApp((s) => s.toggleRowPanel);
   const id = session.connectionId;
   const engine = session.config.engine;
+  const { schemas, locksProdWrites } = ENGINES[engine];
   const database = isServer(engine) ? tab.database : null;
   // Postgres: the tab's own schema (null = the server default, `public`); MySQL and SQLite have none
-  const schema = engine === 'postgres' ? (tab.schema ?? null) : null;
+  const schema = schemas ? (tab.schema ?? null) : null;
   // prod Postgres: everything runs read-only until this tab unlocks writes
   const unlocked = !!tab.writesUnlocked;
   const locked = prodLocked(session.config) && !unlocked;
-  /** Postgres calls carry the schema and the unlock; MySQL and SQLite calls stay as they were */
-  const pgOpts = engine === 'postgres' ? { schema, unlocked } : {};
+  /** the schema and the unlock go along only where the engine has them */
+  const writeOpts = { ...(schemas ? { schema } : {}), ...(locksProdWrites ? { unlocked } : {}) };
   // read when a load starts; unlocking does not reload the rows
   const unlockedRef = useRef(unlocked);
   unlockedRef.current = unlocked;
@@ -130,8 +132,8 @@ export default function DataTab({ tab, active }: { tab: TableTab; active: boolea
   const countSeq = useRef(0);
 
   const request = useMemo(
-    () => ({ database, ...(engine === 'postgres' ? { schema } : {}), table: tab.table, filter: filter || null, sort, limit, offset }),
-    [database, engine, schema, tab.table, filter, sort, limit, offset],
+    () => ({ database, ...(schemas ? { schema } : {}), table: tab.table, filter: filter || null, sort, limit, offset }),
+    [database, schemas, schema, tab.table, filter, sort, limit, offset],
   );
 
   const load = useCallback(async (recount = false) => {
@@ -139,10 +141,9 @@ export default function DataTab({ tab, active }: { tab: TableTab; active: boolea
     setLoading(true);
     setError(null);
     setStaleError(null);
-    // the unlock only goes along on Postgres (other engines ignore it)
-    const unlock = engine === 'postgres' ? unlockedRef.current : undefined;
+    const unlock = locksProdWrites ? unlockedRef.current : undefined;
     try {
-      const res = unlock === undefined ? await api.selectPage(id, request, tab.id) : await api.selectPage(id, request, tab.id, unlock);
+      const res = await api.selectPage(id, request, tab.id, unlock);
       if (seq !== loadSeq.current) return;
       setResult(res);
       loadedAt.current = Date.now();
@@ -156,13 +157,15 @@ export default function DataTab({ tab, active }: { tab: TableTab; active: boolea
         const cs = ++countSeq.current;
         setTotal(null);
         setCounting(true);
-        (unlock === undefined ? api.countRows(id, request, tab.id) : api.countRows(id, request, tab.id, unlock))
+        api
+          .countRows(id, request, tab.id, unlock)
           .then((n) => cs === countSeq.current && setTotal(n))
           .catch(() => undefined)
           .finally(() => cs === countSeq.current && setCounting(false));
       }
       if (filter && (recount || tableTotal?.key !== key))
-        (unlock === undefined ? api.countRows(id, { ...request, filter: null }, tab.id) : api.countRows(id, { ...request, filter: null }, tab.id, unlock))
+        api
+          .countRows(id, { ...request, filter: null }, tab.id, unlock)
           .then((n) => setTableTotal({ key, n }))
           .catch(() => undefined);
     } catch (e) {
@@ -347,7 +350,7 @@ export default function DataTab({ tab, active }: { tab: TableTab; active: boolea
   const applySave = useCallback(async () => {
     setSaving(true);
     try {
-      const n = engine === 'postgres' ? await api.applyChanges(id, database, tab.table, toChangeSet(changes), pgOpts) : await api.applyChanges(id, database, tab.table, toChangeSet(changes));
+      const n = await api.applyChanges(id, database, tab.table, toChangeSet(changes), writeOpts);
       setReview(null);
       setHistory(emptyHistory());
       toast(`Saved · ${n} row${n === 1 ? '' : 's'} affected`, 'success');
@@ -357,7 +360,7 @@ export default function DataTab({ tab, active }: { tab: TableTab; active: boolea
     } finally {
       setSaving(false);
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- pgOpts is made of engine, schema and unlocked
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- writeOpts is made of engine, schema and unlocked
   }, [id, engine, database, schema, unlocked, tab.table, changes, toast, load]);
 
   const discard = async () => {
@@ -405,7 +408,7 @@ export default function DataTab({ tab, active }: { tab: TableTab; active: boolea
     loadedAt.current = Date.now();
     const seq = ++loadSeq.current;
     try {
-      const res = engine === 'postgres' ? await api.selectPage(id, request, tab.id, unlockedRef.current) : await api.selectPage(id, request, tab.id);
+      const res = await api.selectPage(id, request, tab.id, locksProdWrites ? unlockedRef.current : undefined);
       if (seq !== loadSeq.current) return;
       if (busyRef.current()) {
         loadedAt.current = 0; // not shown: the next focus tries again
@@ -523,7 +526,7 @@ export default function DataTab({ tab, active }: { tab: TableTab; active: boolea
     const col = columns.findIndex((c) => c.name === r.toColumns[0]);
     const value = col >= 0 ? getValue(row, col) : null;
     if (value === null) return;
-    openTable(r.from, 'table', 'data', { filters: [ruleForValue(r.fromColumns[0], value)], ...(engine === 'postgres' ? { schema } : {}) });
+    openTable(r.from, 'table', 'data', { filters: [ruleForValue(r.fromColumns[0], value)], ...(schemas ? { schema } : {}) });
   };
 
   /** Opens the row a foreign key cell points to: a new tab filtered to it, or this tab */
@@ -533,7 +536,7 @@ export default function DataTab({ tab, active }: { tab: TableTab; active: boolea
     if (!fk || value === null) return;
     if (sameTab && pending && !(await confirmDialog(`Discard ${pending} unsaved change${pending > 1 ? 's' : ''}?`))) return;
     // Postgres: a key to another schema is named `schema.table`
-    const target = engine === 'postgres' ? splitTableKey(fk.table, schema ?? 'public', session.schemas) : null;
+    const target = schemas ? splitTableKey(fk.table, schema ?? 'public', session.schemas) : null;
     openTable(target ? target.table : fk.table, 'table', 'data', { filters: [ruleForValue(fk.column, value)], replaceTabId: sameTab ? tab.id : undefined, ...(target ? { schema: target.schema } : {}) });
   };
 
@@ -589,7 +592,7 @@ export default function DataTab({ tab, active }: { tab: TableTab; active: boolea
               onAddVirtualKey={(k) => useSchema.getState().saveKey(id, database, { table: tab.table, ...k }, schema)}
               onDeleteVirtualKey={(keyId) => useSchema.getState().deleteKey(id, database, keyId, schema)}
               onOpenTable={(t) => {
-                const target = engine === 'postgres' ? splitTableKey(t, schema ?? 'public', session.schemas) : null;
+                const target = schemas ? splitTableKey(t, schema ?? 'public', session.schemas) : null;
                 openTable(target ? target.table : t, undefined, undefined, target ? { schema: target.schema } : undefined);
               }}
               onShowInData={(names) => {

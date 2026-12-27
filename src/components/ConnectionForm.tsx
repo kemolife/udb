@@ -8,9 +8,9 @@ import { useApp } from '../store/app';
 import { EngineBadge } from './StartScreen';
 import { defaultTls, tlsWarning } from '../lib/tls';
 import { defaultPort, defaultUser, engineLabel, isServer } from '../lib/engine';
+import { ENGINES, ENGINE_NAMES } from '../lib/engineConfig';
 
 const ENVS: Environment[] = ['local', 'dev', 'staging', 'prod'];
-const ENGINES: Engine[] = ['mysql', 'postgres', 'sqlite'];
 const TLS_MODES: { mode: TlsMode; label: string; hint: string }[] = [
   { mode: 'off', label: 'Off', hint: 'Plain connection, for local servers.' },
   { mode: 'required', label: 'Required', hint: 'Encrypted. The certificate is not checked (works with AWS RDS and private CAs).' },
@@ -123,7 +123,7 @@ export default function ConnectionForm() {
   // a server engine gets its default port and user, unless the form has values that are not another engine's defaults
   const switchEngine = (engine: Engine) => {
     if (!isServer(engine)) return set({ engine });
-    const isDefault = <T,>(v: T | null | undefined, of: (e: Engine) => T | null) => v == null || v === '' || ENGINES.some((e) => of(e) === v);
+    const isDefault = <T,>(v: T | null | undefined, of: (e: Engine) => T | null) => v == null || v === '' || ENGINE_NAMES.some((e) => of(e) === v);
     set({
       engine,
       host: form.host || '127.0.0.1',
@@ -151,7 +151,7 @@ export default function ConnectionForm() {
 
         <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4" data-testid="connection-form-body">
           <div className="grid grid-cols-3 gap-2">
-            {ENGINES.map((e) => (
+            {ENGINE_NAMES.map((e) => (
               <button
                 type="button"
                 key={e}
@@ -234,9 +234,7 @@ export default function ConnectionForm() {
             </div>
             {form.environment === 'prod' && (
               <p className="text-[11.5px] text-ink-3">
-                {form.engine === 'postgres'
-                  ? 'Read-only in uDB. A tab can unlock writes after a confirmation; Claude and udb always stay read-only.'
-                  : 'Statements that change data ask for confirmation before they run.'}
+                {ENGINES[form.engine].prodHint}
               </p>
             )}
           </div>
@@ -415,6 +413,6 @@ function fileName(path: string) {
 }
 
 function defaultName(f: ConnectionInput) {
-  if (f.engine === 'sqlite') return f.filePath ? fileName(f.filePath) : 'SQLite file';
+  if (!isServer(f.engine)) return f.filePath ? fileName(f.filePath) : `${engineLabel(f.engine)} file`;
   return [f.host || '127.0.0.1', f.database].filter(Boolean).join(' / ');
 }
