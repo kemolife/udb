@@ -168,11 +168,12 @@ impl Session {
     }
 
     pub async fn apply_changes(&self, database: Option<&str>, schema: Option<&str>, table: &str, changes: ChangeSet, unlocked: bool) -> AppResult<u64> {
-        match self {
+        let saved = match self {
             Session::Mysql(s) => s.apply_changes(database, table, changes).await,
             Session::Postgres(s) => s.apply_changes(database, schema, table, changes, unlocked).await,
             Session::Sqlite(s) => s.apply_changes(table.to_string(), changes).await,
-        }
+        };
+        saved.map_err(AppError::explain_duplicate)
     }
 
     /// Stops running queries: only those of tab `owner` when given (MySQL; SQLite runs one query at a time).
@@ -267,5 +268,55 @@ impl Manager {
         self.sessions.write().await.remove(id);
         self.set_database(id, None);
         self.set_schema(id, None);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    /// Saving a duplicate says what to do, keeps the server's words, and writes nothing of the change set.
+    async fn duplicates_are_explained(s: Session, server_words: &str) {
+        let t = "rowline_duplicate_test";
+        let run = |sql: String| {
+            let s = &s;
+            async move { s.execute(None, None, &sql, 10, false).await.unwrap() }
+        };
+        run(format!("DROP TABLE IF EXISTS {t}")).await;
+        run(format!("CREATE TABLE {t} (id int PRIMARY KEY, email varchar(20) UNIQUE, n int NOT NULL)")).await;
+        run(format!("INSERT INTO {t} VALUES (1, 'a', 1)")).await;
+        let mut errors = Vec::new();
+        for row in [json!({"id": 1, "email": "c", "n": 1}), json!({"id": 3, "email": "a", "n": 1}), json!({"id": 4, "email": "d", "n": null})] {
+            let changes: ChangeSet = serde_json::from_value(json!({ "inserts": [{"id": 2, "email": "b", "n": 1}, row] })).unwrap();
+            errors.push(s.apply_changes(None, None, t, changes, false).await.unwrap_err().to_string());
+        }
+        let rows = run(format!("SELECT id FROM {t}")).await[0].rows.len();
+        run(format!("DROP TABLE {t}")).await;
+        for e in &errors[..2] {
+            assert!(e.starts_with("Not saved: another row already has this key or unique value.") && e.contains(server_words), "{e}");
+        }
+        assert!(!errors[2].contains("Not saved"), "{}", errors[2]);
+        assert_eq!(rows, 1);
+    }
+
+    #[tokio::test]
+    async fn sqlite_duplicates_are_explained() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("t.sqlite");
+        std::fs::File::create(&path).unwrap();
+        duplicates_are_explained(Session::Sqlite(SqliteSession::open(path.to_str().unwrap()).await.unwrap()), "UNIQUE constraint failed").await;
+    }
+
+    #[tokio::test]
+    async fn mysql_duplicates_are_explained() {
+        let Some((s, _)) = crate::drivers::mysql::test_support::session().await else { return };
+        duplicates_are_explained(Session::Mysql(s), "ERROR 1062").await;
+    }
+
+    #[tokio::test]
+    async fn postgres_duplicates_are_explained() {
+        let Some(s) = crate::drivers::postgres::test_support::session(false).await else { return };
+        duplicates_are_explained(Session::Postgres(Box::new(s)), "ERROR 23505").await;
     }
 }

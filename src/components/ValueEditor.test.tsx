@@ -241,3 +241,19 @@ it('sameCell: NULL, expressions and text', () => {
   expect(sameCell({ $expr: 'DEFAULT' }, '')).toBe(false);
   expect(sameCell(1, '1')).toBe(true);
 });
+
+it('Copy takes the text as it is now, with its own line breaks, and is off for NULL', async () => {
+  const writeText = vi.fn(async () => {});
+  vi.stubGlobal('navigator', Object.assign(Object.create(navigator), { clipboard: { writeText } }));
+  const { root, q, type, onApply, onClose } = mount({ value: 'a\r\nb', type: 'text', nullable: true });
+  type('a\nb\nc');
+  await act(async () => q('value-copy')!.click());
+  expect(writeText).toHaveBeenCalledWith('a\r\nb\r\nc');
+  expect(q('value-copy')!.title).toBe('Copied');
+  expect(onApply).not.toHaveBeenCalled();
+  expect(onClose).not.toHaveBeenCalled();
+  act(() => q('value-null')!.click());
+  expect(q<HTMLButtonElement>('value-copy')!.disabled).toBe(true);
+  act(() => root.unmount());
+  vi.unstubAllGlobals();
+});

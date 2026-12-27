@@ -16,7 +16,7 @@ const clearSelection = vi.fn();
 vi.mock('./DataGrid', () => ({
   default: forwardRef<DataGridHandle, DataGridProps>((props, ref) => {
     grid = props;
-    useImperativeHandle(ref, () => ({ focus: () => {}, selectRow: () => {}, clearSelection, moveSelection: (f) => void (moved = f) }));
+    useImperativeHandle(ref, () => ({ focus: () => {}, selectRow: () => {}, clearSelection, pasteTarget: () => null, moveSelection: (f) => void (moved = f) }));
     return null;
   }),
 }));

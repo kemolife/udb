@@ -125,6 +125,7 @@ impl SqliteSession {
                         default_value: r.get(4)?,
                         primary_key: pk > 0,
                         auto_increment,
+                        generated: hidden > 1,
                         comment: None,
                     });
                 }
@@ -606,6 +607,14 @@ mod tests {
         assert!(s.apply_changes("customers".into(), bad).await.is_err());
         let r = s.execute("select name from customers where id = 1".into(), 10).await.unwrap();
         assert_eq!(r[0].rows[0][0], json!("Ann"));
+    }
+
+    #[tokio::test]
+    async fn generated_columns_are_marked() {
+        let s = SqliteSession::open(":memory:").await.unwrap();
+        s.execute("create table g (a int default 1, v int generated always as (a + 1) virtual, st int as (a * 2) stored)".into(), 1).await.unwrap();
+        let flags: Vec<bool> = s.structure("g").await.unwrap().columns.iter().map(|c| c.generated).collect();
+        assert_eq!(flags, [false, true, true]);
     }
 
     #[tokio::test]

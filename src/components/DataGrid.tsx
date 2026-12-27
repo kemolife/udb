@@ -42,6 +42,8 @@ export interface DataGridProps {
   onHeaderClick?: (column: string) => void;
   /** Delete key on rows selected with the row numbers */
   onDeleteRows?: (rows: number[]) => void;
+  /** the owner handles ⌘V itself (see `pasteTarget`) */
+  ownPaste?: boolean;
   /** Right click on a cell; x/y are window coordinates */
   onCellMenu?: (row: number, col: number, x: number, y: number) => void;
   /** Right click on a column header; x/y are window coordinates */
@@ -55,6 +57,8 @@ export interface DataGridHandle {
   clearSelection: () => void;
   /** scrolls to a row and selects it (first cell) */
   selectRow: (row: number) => void;
+  /** the cell a paste starts at: the top left of the selection; null when nothing is selected */
+  pasteTarget: () => { row: number; col: number } | null;
   /** the rows moved: selects the same ones at their new index (null: the row is gone); the scroll position stays */
   moveSelection: (newIndex: (row: number) => number | null) => void;
 }
@@ -177,7 +181,7 @@ function sameCell(a: Cell, b: Cell): boolean {
 }
 
 const DataGrid = forwardRef<DataGridHandle, DataGridProps>(function DataGrid(props, ref) {
-  const { columns, meta, rowCount, getValue, getRowState, isCellEdited, editable, onEdit, engine = 'mysql', onSelectRows, sort, onHeaderClick, onDeleteRows, onCellMenu, onHeaderMenu, onOpenForeignKey } = props;
+  const { columns, meta, rowCount, getValue, getRowState, isCellEdited, editable, onEdit, engine = 'mysql', onSelectRows, sort, onHeaderClick, onDeleteRows, onCellMenu, onHeaderMenu, onOpenForeignKey, ownPaste } = props;
   const themeKey = useThemeKey();
   const { theme, palette } = useGridTheme(themeKey);
   const [widths, setWidths] = useState<Record<string, number>>({});
@@ -223,6 +227,12 @@ const DataGrid = forwardRef<DataGridHandle, DataGridProps>(function DataGrid(pro
       reportRows(sel);
       // no focus() here: focusing the grid makes it reset the selection to its first cell
       editorRef.current?.scrollTo(0, row, 'vertical', 0, 0, { vAlign: 'center' });
+    },
+    pasteTarget: () => {
+      const range = selection.current?.range;
+      if (range) return { row: range.y, col: range.x };
+      const row = selection.rows.first();
+      return row === undefined ? null : { row, col: 0 };
     },
     moveSelection: (newIndex) => {
       const sel = movedSelection(selection, newIndex);
@@ -559,7 +569,7 @@ const DataGrid = forwardRef<DataGridHandle, DataGridProps>(function DataGrid(pro
             onDeleteRows?.(rows);
             return false;
           }}
-          keybindings={{ search: true, copy: true, paste: !!editable, selectAll: true }}
+          keybindings={{ search: true, copy: true, paste: !!editable && !ownPaste, selectAll: true }}
         />
       </GridRowsVersion.Provider>
       {stats && (

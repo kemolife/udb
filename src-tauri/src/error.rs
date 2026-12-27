@@ -48,6 +48,8 @@ fn postgres_server_text(code: &str, message: &str, detail: Option<&str>, hint: O
     text
 }
 
+const DUPLICATE_MESSAGE: &str = "Not saved: another row already has this key or unique value. Use another value, or DEFAULT for a key the database creates.";
+
 impl AppError {
     /// SQLSTATE of a Postgres server error.
     pub fn postgres_code(&self) -> Option<&str> {
@@ -57,6 +59,23 @@ impl AppError {
         }
     }
 
+    /// A primary key or unique value that another row already has.
+    fn is_duplicate(&self) -> bool {
+        match self {
+            AppError::Mysql(mysql_async::Error::Server(s)) => s.code == 1062,
+            // SQLITE_CONSTRAINT_PRIMARYKEY, _UNIQUE and _ROWID
+            AppError::Sqlite(rusqlite::Error::SqliteFailure(e, _)) => matches!(e.extended_code, 1555 | 2067 | 2579),
+            _ => self.postgres_code() == Some("23505"),
+        }
+    }
+
+    /// A failed save says what to do about a duplicate, above the server's own words. Other errors stay as they are.
+    pub fn explain_duplicate(self) -> Self {
+        if !self.is_duplicate() {
+            return self;
+        }
+        AppError::Message(format!("{DUPLICATE_MESSAGE}\n{self}"))
+    }
 
     pub fn msg(text: impl Into<String>) -> Self {
         AppError::Message(text.into())

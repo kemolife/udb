@@ -18,8 +18,9 @@ import {
   type History,
 } from '../lib/changes';
 import { columnMeta } from '../lib/columns';
+import { duplicateValues, parseClipboard, pasteCells } from '../lib/copyRows';
 import { canOpenInEditor } from '../lib/fieldValues';
-import { exportRows } from '../lib/export';
+import { exportRows, formatRows } from '../lib/export';
 import { compileFilter, ruleForValue, type FilterRule } from '../lib/filters';
 import { isServer, prodLocked, splitTableKey } from '../lib/engine';
 import { ENGINES } from '../lib/engineConfig';
@@ -37,6 +38,7 @@ import RowPanel from './RowPanel';
 import StructureView from './StructureView';
 import ValueEditor from './ValueEditor';
 import CellMenu from './CellMenu';
+import { CopyRowsMenu } from './CopyButton';
 import ColumnsMenu, { HeaderMenu, type ColumnChoice } from './ColumnsMenu';
 import { loadHidden, saveHidden, visibleIndexes } from '../lib/hiddenColumns';
 import FilterBar, { type FilterBarHandle, type FilterMode } from './FilterBar';
@@ -313,6 +315,46 @@ export default function DataTab({ tab, active }: { tab: TableTab; active: boolea
     requestAnimationFrame(() => gridRef.current?.selectRow(newRow));
   };
 
+  const isDeleted = (row: number) => getRowState(row) === 'deleted';
+  /** Adds unsaved copies of these rows at the end; the primary key stays empty */
+  const duplicateRows = (rows: number[]) => {
+    if (!editable || !structure || !rows.length) return;
+    const left = new Set<string>();
+    const copies = rows.map((r) => {
+      const copy = duplicateValues(structure.columns, engine, (name) => {
+        const col = columns.findIndex((c) => c.name === name);
+        return col < 0 ? undefined : getValue(r, col);
+      });
+      copy.left.forEach((name) => left.add(name));
+      return copy.values;
+    });
+    const firstNew = rowCount;
+    setHistory((h) => pushChange(h, (c) => copies.reduce((next, values) => addInsert(next, `n${++insertSeq}`, values), c)));
+    if (left.size) toast(`Not copied, binary: ${[...left].join(', ')}`, 'info');
+    requestAnimationFrame(() => gridRef.current?.selectRow(firstNew));
+  };
+
+  const paste = (e: ClipboardEvent) => {
+    const target = gridRef.current?.pasteTarget();
+    if (!target || !structure || !result || !e.clipboardData) return;
+    const table = parseClipboard(e.clipboardData.getData('text/html'), e.clipboardData.getData('text/plain'));
+    if (!table.length) return;
+    e.preventDefault();
+    const out = pasteCells(changes, table, {
+      engine,
+      structure: structure.columns,
+      columns: shownIdx.slice(target.col).map((i) => columns[i].name),
+      row: target.row,
+      loaded: loadedCount,
+      keyOf: rowKey,
+      original: (row, name) => result.rows[row][columns.findIndex((c) => c.name === name)] ?? null,
+      nextId: () => `n${++insertSeq}`,
+    });
+    setHistory((h) => pushChange(h, () => out.changes));
+    const notes = [out.left.length && `Left out, binary or generated: ${out.left.join(', ')}.`, out.cut && 'Columns that did not fit were left out.'].filter(Boolean).join(' ');
+    if (notes) toast(`Pasted. ${notes}`, 'info');
+  };
+
   const deleteRows = useCallback(
     (rows: number[]) => {
       if (!editable || !rows.length) return;
@@ -467,6 +509,9 @@ export default function DataTab({ tab, active }: { tab: TableTab; active: boolea
       } else if (!typing && matchKey(e, 'mod+backspace')) {
         e.preventDefault();
         deleteRows(validSelected);
+      } else if (!typing && matchKey(e, 'mod+d')) {
+        e.preventDefault();
+        duplicateRows(validSelected.filter((r) => !isDeleted(r)));
       } else if (!typing && matchKey(e, 'mod+z')) {
         e.preventDefault();
         setHistory((h) => undo(h));
@@ -477,6 +522,18 @@ export default function DataTab({ tab, active }: { tab: TableTab; active: boolea
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
+  });
+
+  // ⌘V while this tab is visible, also right after "Add row", when the grid itself has no focus
+  useEffect(() => {
+    if (!active || tab.view !== 'data' || !editable) return;
+    const onPaste = (e: ClipboardEvent) => {
+      const el = document.activeElement as HTMLElement | null;
+      if (el?.matches('input, textarea, select') || el?.isContentEditable || document.getElementById('portal')?.childElementCount) return;
+      paste(e);
+    };
+    window.addEventListener('paste', onPaste);
+    return () => window.removeEventListener('paste', onPaste);
   });
 
   // Esc while loading stops the load. Capture phase: it runs before the filter box, which would clear the typed text.
@@ -543,6 +600,10 @@ export default function DataTab({ tab, active }: { tab: TableTab; active: boolea
   // the grid may report rows that do not exist (e.g. -1 for the header, or past the end after a reload)
   const validSelected = validRowIndexes(selectedRows, rowCount);
   const selectedRow = validSelected[0] ?? null;
+  /** rows the Copy button takes: the selected ones, else the loaded page */
+  const copyCount = validSelected.length || loadedCount;
+  /** rows the cell menu duplicates: the whole selection when it was opened inside it */
+  const menuRows = !cellMenu ? [] : validSelected.includes(cellMenu.row) ? validSelected.filter((r) => !isDeleted(r)) : [cellMenu.row];
   const deleteLabel = (() => {
     if (validSelected.length !== 1) return `Delete ${validSelected.length} rows…`;
     const key = rowKey(validSelected[0]);
@@ -659,6 +720,7 @@ export default function DataTab({ tab, active }: { tab: TableTab; active: boolea
             editable={editable}
             engine={engine}
             onEdit={(r, c, v) => editCell(r, shownIdx[c], v)}
+            ownPaste
             onSelectRows={setSelectedRows}
             sort={sort}
             onHeaderClick={onHeaderClick}
@@ -673,13 +735,18 @@ export default function DataTab({ tab, active }: { tab: TableTab; active: boolea
           <button className="btn btn-ghost h-7 gap-1.5 px-2" onClick={addRow} disabled={!editable} title={editableTable && locked ? LOCKED_HINT : 'Add a row'} data-testid="add-row">
             <Plus size={14} /> <span className="@max-[720px]:hidden">Add row</span>
           </button>
+          <CopyRowsMenu
+            what={`${formatCount(copyCount)} ${validSelected.length ? 'selected ' : ''}${copyCount === 1 ? 'row' : 'rows'}`}
+            disabled={!copyCount}
+            text={(format) => formatRows(format, gridColumns, (validSelected.length ? validSelected : Array.from({ length: loadedCount }, (_, r) => r)).map((r) => shownIdx.map((c) => getValue(r, c))), tab.table, engine)}
+          />
           <button
             className="btn btn-ghost h-7 gap-1.5 px-2"
             onClick={() => result && exportRows(tab.table, gridColumns, Array.from({ length: loadedCount }, (_, r) => shownIdx.map((c) => getValue(r, c))), toast)}
             disabled={!loadedCount}
             title="Export this page (CSV / JSON)"
           >
-            <Download size={13} /> <span className="@max-[720px]:hidden">Export</span>
+            <Download size={13} /> <span className="@max-[900px]:hidden">Export</span>
           </button>
           {editable && validSelected.length > 0 && (
             <>
@@ -821,6 +888,8 @@ export default function DataTab({ tab, active }: { tab: TableTab; active: boolea
           onOpenEditor={canOpenInEditor(columnType(cellMenu.col), engine) ? () => openEditor(cellMenu.row, cellMenu.col) : undefined}
           onSetNull={() => editCell(cellMenu.row, cellMenu.col, null)}
           onHideColumn={shownIdx.length > 1 ? () => setHidden([...hidden, columns[cellMenu.col].name]) : undefined}
+          onDuplicate={isDeleted(cellMenu.row) ? undefined : () => duplicateRows(menuRows)}
+          duplicateCount={menuRows.length}
           onDeleteRow={() => deleteRows([cellMenu.row])}
           onClose={() => setCellMenu(null)}
         />

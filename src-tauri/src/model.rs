@@ -128,6 +128,9 @@ pub struct ColumnInfo {
     pub default_value: Option<String>,
     pub primary_key: bool,
     pub auto_increment: bool,
+    /// Computed by the database from other columns: can't be written
+    #[serde(default)]
+    pub generated: bool,
     pub comment: Option<String>,
 }
 
