@@ -28,7 +28,8 @@ const tab: TableTab = { id: 'tab', kind: 'table', table: 't', objectKind: 'table
 let rows: Cell[][];
 let root: Root;
 let now: number;
-const page = () => ({ columns: [{ name: 'id', typeName: 'INT' }, { name: 'notes', typeName: 'TEXT' }], rows, truncated: false }) as unknown as QueryResult;
+let truncated = false;
+const page = () => ({ columns: [{ name: 'id', typeName: 'INT' }, { name: 'notes', typeName: 'TEXT' }], rows, truncated }) as unknown as QueryResult;
 const q = (id: string) => document.querySelector<HTMLElement>(`[data-testid="${id}"]`);
 const shown = () => Array.from({ length: grid.rowCount }, (_, r) => [grid.getValue(r, 0), grid.getValue(r, 1)]);
 const render = (active: boolean) => act(async () => root.render(<ConnectionScope id="c"><DataTab tab={tab} active={active} /></ConnectionScope>));
@@ -47,6 +48,7 @@ const start = async (environment: string) => {
 beforeEach(() => {
   rows = old;
   moved = null;
+  truncated = false;
   now = 1_000_000;
   vi.spyOn(Date, 'now').mockImplementation(() => now);
   vi.spyOn(api, 'tableStructure').mockResolvedValue(structure);
@@ -115,11 +117,25 @@ it('a failure keeps the rows and says so until the next good load', async () => 
   vi.mocked(api.selectPage).mockRejectedValueOnce(new Error('gone away'));
   await focus();
   expect(shown()).toEqual(old);
-  expect(q('stale-note')!.title).toBe('gone away');
+  expect(q('stale-note')!.title).toContain('gone away');
   now += 11_000;
   await focus();
   expect(q('stale-note')).toBeNull();
   expect(shown()).toEqual(fresh);
+});
+
+it('the total follows the rows without a recount', async () => {
+  await start('dev');
+  rows = [[2, 'two']];
+  await focus();
+  expect(q('row-range')!.textContent).toBe('1–1 of 1');
+  // more rows than the known total, and more pages after them: the total is unknown until a recount
+  rows = fresh;
+  truncated = true;
+  now += 11_000;
+  await focus();
+  expect(q('row-range')!.textContent).toBe('1–2+');
+  expect(api.countRows).toHaveBeenCalledTimes(1);
 });
 
 it('is off on prod until the user turns it on', async () => {

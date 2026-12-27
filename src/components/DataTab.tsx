@@ -416,6 +416,13 @@ export default function DataTab({ tab, active }: { tab: TableTab; active: boolea
       }
       loadedAt.current = Date.now();
       setStaleError(null);
+      // the last page gives the exact total; a total the rows have outgrown is dropped until ⌘R counts again
+      const end = offset + res.rows.length;
+      if (!res.truncated && (res.rows.length || !offset)) {
+        countSeq.current++; // a count still running is older than this
+        setCounting(false);
+        setTotal(end);
+      } else if (res.truncated && total !== null && total <= end) setTotal(null);
       const sameColumns = JSON.stringify(res.columns) === JSON.stringify(result.columns);
       if (sameColumns && res.truncated === result.truncated && JSON.stringify(res.rows) === JSON.stringify(result.rows)) return;
       // the same columns object keeps the column widths
@@ -703,8 +710,8 @@ export default function DataTab({ tab, active }: { tab: TableTab; active: boolea
           {tab.objectKind === 'view' && <span className="ml-1 whitespace-nowrap text-[11.5px] text-ink-3">View · read-only</span>}
 
           {staleError && !error && (
-            <span className="ml-1 shrink-0 whitespace-nowrap text-[11.5px] text-danger" title={staleError} data-testid="stale-note">
-              Couldn’t refresh · older rows
+            <span className="ml-1 shrink-0 whitespace-nowrap text-[11.5px] text-danger" title={`Couldn’t refresh, these rows are older: ${staleError}`} data-testid="stale-note">
+              Old rows
             </span>
           )}
 
