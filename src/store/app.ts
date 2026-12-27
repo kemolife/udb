@@ -3,6 +3,7 @@ import { api, confirmDialog } from '../lib/api';
 import type { FilterRule } from '../lib/filters';
 import { useMemo } from 'react';
 import { isServer, pickSchema, scopeKey } from '../lib/engine';
+import { ENGINES } from '../lib/engineConfig';
 import { addKnownProjects, allProjectNames, effectiveProjects, insertGrouped, projectKey, sameProject, uniqueProjects, type ProjectInfo } from '../lib/projects';
 import { isColorStyle, type ColorStyle } from '../lib/colorStyles';
 import type { ConnectionConfig, ConnectionInput, DbObject, ObjectKind, ServerInfo, SortSpec } from '../lib/types';
@@ -136,6 +137,9 @@ export interface AppState {
 
   setTheme: (t: ThemeMode) => void;
   setColorStyle: (s: ColorStyle) => void;
+  /** connections where the user turned "refresh on focus" on or off; others use the default (see `refreshesOnFocus`) */
+  focusRefresh: Record<string, boolean>;
+  setFocusRefresh: (cid: string, on: boolean) => void;
   loadConnections: () => Promise<void>;
   connect: (id: string) => Promise<void>;
   /** After a connection was saved: updates an open workspace and offers to reconnect when needed. */
@@ -257,6 +261,9 @@ export const isDirty = (w: Workspace | undefined) => !!w && Object.values(w.dirt
 /** Key of per-database sidebar lists (pinned, recent) and schema data; Postgres adds the schema (`id/shop/billing`) */
 export const tableKey = (cid: string, database: string | null, schema?: string | null) => `${cid}/${scopeKey(database, schema) ?? ''}`;
 
+/** Whether table tabs reload their rows when they or the window get the focus: on by default, except on prod */
+export const refreshesOnFocus = (s: Pick<AppState, 'focusRefresh'>, c: Pick<ConnectionConfig, 'id' | 'environment'>): boolean => s.focusRefresh[c.id] ?? c.environment !== 'prod';
+
 export const useApp = create<AppState>((set, get) => {
   /** Updates one workspace; does nothing when the connection was closed meanwhile. */
   const patchWs = (cid: string, fn: (w: Workspace) => Partial<Workspace>) => {
@@ -295,6 +302,7 @@ export const useApp = create<AppState>((set, get) => {
   return {
     theme: readTheme(),
     colorStyle: readColorStyle(),
+    focusRefresh: readJson('rowline.focusRefresh', {}),
     connections: [],
     connecting: null,
     workspaces: {},
@@ -333,6 +341,12 @@ export const useApp = create<AppState>((set, get) => {
       }
       applyColorStyle(colorStyle);
       set({ colorStyle });
+    },
+
+    setFocusRefresh: (cid, on) => {
+      const focusRefresh = { ...get().focusRefresh, [cid]: on };
+      writeJson('rowline.focusRefresh', focusRefresh);
+      set({ focusRefresh });
     },
 
     loadConnections: async () => {
@@ -414,7 +428,7 @@ export const useApp = create<AppState>((set, get) => {
         const current = w.session.database;
         const database = isServer(config.engine) ? (current && databases.includes(current) ? current : config.database || info.currentDatabase || null) : null;
         // the schema stays when the database stays (refreshObjects checks it still exists); the backend forgot it on disconnect
-        const schema = config.engine === 'postgres' && database === current ? w.session.schema : null;
+        const schema = ENGINES[config.engine].schemas && database === current ? w.session.schema : null;
         patchSession(id, () => ({ config, info, databases, database, schemas: [], schema, objects: [] }));
         if (!isServer(config.engine) || database) await get().refreshObjects(id);
         get().toast(`Reconnected to ${config.name}`, 'success');
@@ -506,7 +520,7 @@ export const useApp = create<AppState>((set, get) => {
       const { database, schema } = w.session;
       patchSession(cid, () => ({ loadingObjects: true }));
       try {
-        if (w.session.config.engine !== 'postgres') {
+        if (!ENGINES[w.session.config.engine].schemas) {
           const objects = await api.listObjects(cid, database);
           patchSession(cid, (s) => (s.database === database ? { objects, loadingObjects: false } : {}));
           return;
@@ -530,7 +544,7 @@ export const useApp = create<AppState>((set, get) => {
 
     setSchema: async (cid, schema) => {
       const w = get().workspaces[cid];
-      if (!w || w.session.config.engine !== 'postgres' || w.session.schema === schema) return;
+      if (!w || !ENGINES[w.session.config.engine].schemas || w.session.schema === schema) return;
       patchWs(cid, (ws) => ({ tabs: ws.tabs.map(lockQueryTab) }));
       patchSession(cid, () => ({ schema, objects: [] }));
       await get().refreshObjects(cid);
@@ -550,9 +564,9 @@ export const useApp = create<AppState>((set, get) => {
       const w = get().workspaces[cid];
       if (!w) return;
       // Postgres tabs remember their schema; MySQL and SQLite tabs have none
-      const pg = w.session.config.engine === 'postgres';
-      const schema = pg ? (opts.schema !== undefined ? opts.schema : w.session.schema) : null;
-      const where = pg ? { schema } : {};
+      const { schemas } = ENGINES[w.session.config.engine];
+      const schema = schemas ? (opts.schema !== undefined ? opts.schema : w.session.schema) : null;
+      const where = schemas ? { schema } : {};
       const key = tableKey(cid, w.session.database, schema);
       const recent = { ...get().recent, [key]: [name, ...(get().recent[key] ?? []).filter((t) => t !== name)].slice(0, 8) };
       set({ recent });
@@ -602,14 +616,14 @@ export const useApp = create<AppState>((set, get) => {
     openDiagram: (cid, focus) => {
       const w = get().workspaces[cid];
       if (!w) return;
-      const pg = w.session.config.engine === 'postgres';
-      const schema = pg ? w.session.schema : null;
+      const { schemas } = ENGINES[w.session.config.engine];
+      const schema = schemas ? w.session.schema : null;
       const existing = w.tabs.find((t) => t.kind === 'diagram' && t.database === w.session.database && (t.schema ?? null) === schema);
       if (existing) {
         patchWs(cid, (ws) => ({ activeTabId: existing.id, tabs: ws.tabs.map((t) => (t.id === existing.id ? { ...t, focus } : t)) }));
         return;
       }
-      const tab: DiagramTab = { id: newTabId(), kind: 'diagram', database: w.session.database, ...(pg ? { schema } : {}), focus };
+      const tab: DiagramTab = { id: newTabId(), kind: 'diagram', database: w.session.database, ...(schemas ? { schema } : {}), focus };
       patchWs(cid, (ws) => ({ tabs: [...ws.tabs, tab], activeTabId: tab.id }));
     },
 

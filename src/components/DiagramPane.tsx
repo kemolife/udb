@@ -4,6 +4,7 @@ import { nameMatcher, type Relation } from '../lib/diagram';
 import { diffSchema, hasChanges, summaryText, type TableView } from '../lib/schemaDiff';
 import { cx, formatCount, shortCount } from '../lib/ui';
 import { isServer } from '../lib/engine';
+import { ENGINES } from '../lib/engineConfig';
 import { tableKey } from '../store/app';
 import { useDiagramView, type DiagramOutline } from '../store/diagramView';
 import { emptySchema, useSchema } from '../store/schema';
@@ -24,10 +25,12 @@ function useSchemaChanges() {
   const cid = session.connectionId;
   const database = isServer(session.config.engine) ? session.database : null;
   // Postgres: the schema the sidebar shows (diagram data and snapshots are kept per schema)
-  const schema = session.config.engine === 'postgres' ? session.schema : null;
+  const schema = ENGINES[session.config.engine].schemas ? session.schema : null;
   const entry = useSchema((s) => s.entries[tableKey(cid, database, schema)]) ?? emptySchema;
   useEffect(() => {
-    if (session.config.engine === 'sqlite' || (database && (session.config.engine !== 'postgres' || schema))) useSchema.getState().load(cid, database, false, schema);
+    const cfg = ENGINES[session.config.engine];
+    // wait until the database, and the schema where there are any, is known
+    if ((!cfg.server || database) && (!cfg.schemas || schema)) useSchema.getState().load(cid, database, false, schema);
   }, [cid, database, schema, session.config.engine]);
   const last = entry.snapshots[entry.snapshots.length - 1] ?? null;
   const diff = useMemo(() => (entry.live && last ? diffSchema(last.tables, entry.live) : null), [entry.live, last]);

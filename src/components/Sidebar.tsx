@@ -6,6 +6,7 @@ import type { DbObject } from '../lib/types';
 import { cx, formatCount } from '../lib/ui';
 import { groupByPrefix, middleTruncate } from '../lib/columns';
 import { isServer, quoteIdent } from '../lib/engine';
+import { ENGINES } from '../lib/engineConfig';
 import { tableKey, useApp, wsActiveTab } from '../store/app';
 import { useWs, useWsActions } from '../store/workspace';
 import DiagramPane from './DiagramPane';
@@ -30,7 +31,7 @@ function ItemsPane() {
   const activeName = tab?.kind === 'table' && (tab.schema ?? null) === session.schema ? tab.table : null;
   const engine = session.config.engine;
   // Postgres: SELECT of a table outside `public` names its schema (the editor's search_path has the sidebar schema first, but be exact)
-  const q = (name: string) => (engine === 'postgres' && session.schema && session.schema !== 'public' ? `${quoteIdent(engine, session.schema)}.${quoteIdent(engine, name)}` : quoteIdent(engine, name));
+  const q = (name: string) => (ENGINES[engine].schemas && session.schema && session.schema !== 'public' ? `${quoteIdent(engine, session.schema)}.${quoteIdent(engine, name)}` : quoteIdent(engine, name));
   const byName = useMemo(() => new Map(session.objects.map((o) => [o.name, o])), [session.objects]);
   const query = filter.trim().toLowerCase();
 
@@ -121,7 +122,7 @@ function ItemsPane() {
           </div>
         )}
         {/* Postgres: one schema at a time; hidden when there is nothing to choose */}
-        {engine === 'postgres' && session.schemas.length > 1 && (
+        {ENGINES[engine].schemas && session.schemas.length > 1 && (
           <div className="relative">
             <select
               className="field h-8 appearance-none pr-8"

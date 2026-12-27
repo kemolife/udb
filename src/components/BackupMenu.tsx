@@ -1,10 +1,11 @@
 import { CheckCircle2, DatabaseBackup, Loader2, MoreHorizontal, RotateCcw, XCircle } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, confirmDialog, pickOpenPath, pickSavePath } from '../lib/api';
+import { ENGINES } from '../lib/engineConfig';
 import type { JobStatus } from '../lib/types';
 import { cx } from '../lib/ui';
 import { useDismiss } from '../lib/useDismiss';
-import { useApp } from '../store/app';
+import { refreshesOnFocus, useApp } from '../store/app';
 import { useWs, useWsActions } from '../store/workspace';
 import AppearanceSwitches from './Appearance';
 
@@ -34,26 +35,28 @@ export default function BackupMenu() {
   useDismiss(ref, close, open);
 
   const engine = session.config.engine;
-  const database = engine === 'mysql' ? session.database : null;
-  const target = engine === 'mysql' ? database ?? '' : session.info.currentDatabase ?? session.config.name;
-  const extension = engine === 'mysql' ? 'sql' : 'sqlite';
+  const backup = ENGINES[engine].backup;
+  const database = backup?.perDatabase ? session.database : null;
+  const target = backup?.perDatabase ? database ?? '' : session.info.currentDatabase ?? session.config.name;
   const toast = useApp((s) => s.toast);
+  const focusRefresh = useApp((s) => refreshesOnFocus(s, session.config));
+  const setFocusRefresh = useApp((s) => s.setFocusRefresh);
 
   const start = async (kind: 'backup' | 'restore') => {
     setOpen(false);
-    if (engine === 'mysql' && !database) {
+    if (!backup) return;
+    if (backup.perDatabase && !database) {
       toast('Select a database first.', 'info');
       return;
     }
     let path: string | null;
     if (kind === 'backup') {
-      path = await pickSavePath(`${backupFileName(target)}.${extension}`, extension, true);
+      path = await pickSavePath(`${backupFileName(target)}.${backup.extension}`, backup.extension, true);
     } else {
-      path = engine === 'mysql' ? await pickOpenPath('SQL file', ['sql']) : await pickOpenPath('SQLite database', ['sqlite', 'sqlite3', 'db', 'db3', 's3db']);
+      path = await pickOpenPath(backup.open.label, backup.open.extensions);
       if (!path) return;
       const prod = session.config.environment === 'prod';
-      const what = engine === 'mysql' ? `This runs every statement of the file in "${target}". Tables in the file are dropped and created again.` : `This replaces everything in "${target}" with the backup.`;
-      const ok = await confirmDialog(`${prod ? 'This is a PRODUCTION connection.\n\n' : ''}Restore "${target}" from\n${path}?\n\n${what} It can't be undone.`, {
+      const ok = await confirmDialog(`${prod ? 'This is a PRODUCTION connection.\n\n' : ''}Restore "${target}" from\n${path}?\n\n${backup.restoreWarning(target)} It can't be undone.`, {
         title: 'Restore database',
         danger: true,
       });
@@ -102,8 +105,12 @@ export default function BackupMenu() {
       {open && (
         <div className="fade-in absolute right-0 top-9 z-50 w-[300px] rounded-lg border border-line-strong bg-surface-2 p-1 text-[12.5px] shadow-[var(--shadow)]">
           <AppearanceSwitches stacked />
-          {/* no backup or restore for PostgreSQL yet */}
-          {engine !== 'postgres' && (
+          <div className="my-1 h-px bg-line" />
+          <label className={item} title="Reload a table’s rows when you come back to its tab or to the window. Set per connection; off by default on prod.">
+            <input type="checkbox" checked={focusRefresh} onChange={(e) => setFocusRefresh(session.connectionId, e.target.checked)} data-testid="focus-refresh" />
+            Refresh tables on focus
+          </label>
+          {backup && (
             <>
               <div className="my-1 h-px bg-line" />
               <button className={item} onClick={() => start('backup')} data-testid="backup-database">

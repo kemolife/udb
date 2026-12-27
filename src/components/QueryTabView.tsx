@@ -8,7 +8,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { format as formatSql } from 'sql-formatter';
 import { api, confirmDialog, pickSavePath } from '../lib/api';
 import { codeMirrorDialect } from '../lib/cmDialect';
-import { asksBeforeEveryRow, asksBeforeRun, isServer, prodLocked, sqlDialectName } from '../lib/engine';
+import { asksBeforeEveryRow, asksBeforeRun, hasWriteLock, isServer, prodLocked, sqlDialectName } from '../lib/engine';
+import { ENGINES } from '../lib/engineConfig';
 import { setStatements, statementGutter, statementsField, toEditorStatements } from '../lib/statementGutter';
 import { lintStatement, searchPathTables, updatesAllRows } from '../lib/sqlAssist';
 import { linter, lintGutter, type Diagnostic } from '@codemirror/lint';
@@ -45,7 +46,7 @@ export default function QueryTabView({ tab, active }: { tab: QueryTab; active: b
   const engine = session.config.engine;
   const database = isServer(engine) ? session.database : null;
   // Postgres: plain table names find the sidebar schema first (search_path), then `public`
-  const pgSchema = engine === 'postgres' ? session.schema : null;
+  const pgSchema = ENGINES[engine].schemas ? session.schema : null;
   // prod Postgres: the editor runs read-only until this tab unlocks writes
   // the unlock holds only for the database and schema it was given for (the editor follows the picker)
   const unlocked = queryTabUnlocked(tab, session);
@@ -112,8 +113,10 @@ export default function QueryTabView({ tab, active }: { tab: QueryTab; active: b
       const startedAt = Date.now();
       let entry: Run;
       try {
-        const res =
-          engine === 'postgres' ? await api.executeSql(id, database, text, maxRows || NO_LIMIT, tab.id, { schema: pgSchema, unlocked }) : await api.executeSql(id, database, text, maxRows || NO_LIMIT, tab.id);
+        const res = await api.executeSql(id, database, text, maxRows || NO_LIMIT, tab.id, {
+          ...(ENGINES[engine].schemas ? { schema: pgSchema } : {}),
+          ...(hasWriteLock(engine) ? { unlocked } : {}),
+        });
         entry = {
           id: ++runSeq,
           sql: text,

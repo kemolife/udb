@@ -1,31 +1,38 @@
 import { everyRowQuestion, protection, question, writes, type Script } from '../features/production_writes';
+import { ENGINES } from './engineConfig';
 import type { ConnectionConfig, DbObject, Engine, QueryResult } from './types';
 
 /** MySQL and PostgreSQL: a server with host, port, user, databases (SQLite is a file) */
 export function isServer(e: Engine): boolean {
-  return e === 'mysql' || e === 'postgres';
+  return ENGINES[e].server !== null;
 }
 
 /** A table or column name as SQL text: backticks for MySQL, double quotes for PostgreSQL and SQLite */
 export function quoteIdent(e: Engine, name: string): string {
-  return e === 'mysql' ? `\`${name.replace(/`/g, '``')}\`` : `"${name.replace(/"/g, '""')}"`;
+  const q = ENGINES[e].sql.identQuote;
+  return `${q}${name.replaceAll(q, q + q)}${q}`;
 }
 
-export function engineLabel(e: Engine): 'MySQL' | 'SQLite' | 'PostgreSQL' {
-  return e === 'mysql' ? 'MySQL' : e === 'postgres' ? 'PostgreSQL' : 'SQLite';
+export function engineLabel(e: Engine) {
+  return ENGINES[e].label;
 }
 
 export function defaultPort(e: Engine): number | null {
-  return e === 'mysql' ? 3306 : e === 'postgres' ? 5432 : null;
+  return ENGINES[e].server?.port ?? null;
 }
 
 export function defaultUser(e: Engine): string | null {
-  return e === 'mysql' ? 'root' : e === 'postgres' ? 'postgres' : null;
+  return ENGINES[e].server?.user ?? null;
 }
 
 /** Language name for sql-formatter (and the CodeMirror dialect to pick) */
-export function sqlDialectName(e: Engine): 'mysql' | 'postgresql' | 'sqlite' {
-  return e === 'mysql' ? 'mysql' : e === 'postgres' ? 'postgresql' : 'sqlite';
+export function sqlDialectName(e: Engine) {
+  return ENGINES[e].sql.formatter;
+}
+
+/** Engines whose prod tabs start read-only: their calls carry the unlock of the tab */
+export function hasWriteLock(engine: Engine): boolean {
+  return protection({ engine, environment: 'prod' }) === 'write_lock';
 }
 
 /** Prod Postgres runs every UI query read-only until the tab unlocks writes */
@@ -102,7 +109,7 @@ export function unlockQuestion(connection: string, database: string | null): str
 
 /** Postgres runs a script in one transaction: when a statement fails, the ones before it are rolled back too */
 export function rollbackNote(engine: Engine, results: QueryResult[]): string | null {
-  if (engine !== 'postgres') return null;
+  if (!ENGINES[engine].scriptInTransaction) return null;
   const failed = results.findIndex((r) => r.error);
-  return failed > 0 ? 'PostgreSQL runs the script in one transaction: the earlier statements of this run were rolled back.' : null;
+  return failed > 0 ? `${ENGINES[engine].label} runs the script in one transaction: the earlier statements of this run were rolled back.` : null;
 }

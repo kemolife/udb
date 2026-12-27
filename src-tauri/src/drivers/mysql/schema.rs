@@ -7,6 +7,11 @@ use mysql_async::Row;
 use mysql_async::prelude::*;
 use super::MysqlSession;
 
+/// `VIRTUAL GENERATED` or `STORED GENERATED`; `DEFAULT_GENERATED` is only a default such as CURRENT_TIMESTAMP
+fn is_generated(extra: &str) -> bool {
+    extra.to_uppercase().contains(" GENERATED")
+}
+
 impl MysqlSession {
     pub async fn databases(&self) -> AppResult<Vec<String>> {
         let mut c = self.conn().await?;
@@ -59,6 +64,7 @@ impl MysqlSession {
                 default_value,
                 primary_key: key == "PRI",
                 auto_increment: extra.to_lowercase().contains("auto_increment"),
+                generated: is_generated(&extra),
                 comment: Some(comment).filter(|c| !c.is_empty()),
             })
             .collect();
@@ -181,6 +187,7 @@ impl MysqlSession {
                 default_value,
                 primary_key: key == "PRI",
                 auto_increment: extra.to_lowercase().contains("auto_increment"),
+                generated: is_generated(&extra),
                 comment: Some(comment).filter(|c| !c.is_empty()),
             });
         }
@@ -233,6 +240,16 @@ mod tests {
     //! Run with a MySQL server: ROWLINE_TEST_MYSQL="host:port:user:password:database"
     use super::super::test_support::*;
     use crate::model::ObjectKind;
+
+    #[tokio::test]
+    async fn generated_columns_are_marked() {
+        let Some((s, db)) = session().await else { return };
+        let t = "rowline_my_generated";
+        s.execute(Some(&db), &format!("DROP TABLE IF EXISTS {t}; CREATE TABLE {t} (at timestamp DEFAULT CURRENT_TIMESTAMP, a int, v int AS (a + 1) VIRTUAL, st int AS (a * 2) STORED)"), 1).await.unwrap();
+        let flags: Vec<bool> = s.structure(Some(&db), t).await.unwrap().columns.iter().map(|c| c.generated).collect();
+        s.execute(Some(&db), &format!("DROP TABLE {t}"), 1).await.unwrap();
+        assert_eq!(flags, [false, false, true, true]);
+    }
 
     #[tokio::test]
     async fn schema_graph_has_columns_and_foreign_keys() {
