@@ -243,6 +243,8 @@ A table also reloads its rows when you come back to its tab or to the window, un
 changes or something open. The row count is only updated by `⌘R`.
 Turn this on or off per connection in the `⋯` menu (*Refresh tables on focus*); it is off by default on prod.
 
+Postgres tables are shown in primary key order until you pick a sort, so an edited row keeps its place.
+
 ## Where your data lives
 
 Everything stays on your Mac, in `~/Library/Application Support/app.rowline.desktop/`:

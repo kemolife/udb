@@ -50,7 +50,7 @@ fn where_clause(filter: &Option<String>) -> String {
     }
 }
 
-fn page_target(dialect: Dialect, req: &PageRequest) -> String {
+pub fn page_target(dialect: Dialect, req: &PageRequest) -> String {
     dialect.qualified_in(req.database.as_deref(), req.schema.as_deref(), &req.table)
 }
 
