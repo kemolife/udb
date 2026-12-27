@@ -4,8 +4,9 @@
 
 use crate::commands::AppState;
 use crate::error::{AppError, AppResult};
+use crate::features::ai_access::{Caller, Rows};
 use crate::manager::Session;
-use crate::model::{ClaudeAccess, ConnectionConfig, Engine, HistoryEntry};
+use crate::model::{ConnectionConfig, Engine, HistoryEntry};
 use crate::readonly;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -105,7 +106,7 @@ async fn open_connections(state: &AppState) -> Vec<ConnectionConfig> {
     let mut list: Vec<ConnectionConfig> = ids
         .iter()
         .filter_map(|id| state.store.connection(id).ok())
-        .filter(|c| c.claude_access() != ClaudeAccess::Off)
+        .filter(ConnectionConfig::visible_to_ai)
         .collect();
     list.sort_by_key(|c| c.name.to_lowercase());
     list
@@ -217,7 +218,6 @@ async fn query(state: &AppState, req: &Request) -> Value {
     let db = database(state, &c, req.db.as_deref());
     let schema = schema(state, &c, req.schema.as_deref());
     let sql = req.sql.as_deref().unwrap_or("").to_string();
-    let access = c.claude_access();
     let limit = req.limit.unwrap_or(DEFAULT_LIMIT).clamp(1, MAX_LIMIT);
     let started = std::time::Instant::now();
     let log = |ok: bool, error: Option<String>, rows: Option<usize>| {
@@ -234,16 +234,19 @@ async fn query(state: &AppState, req: &Request) -> Value {
             rows,
         });
     };
-    if access != ClaudeAccess::Data {
-        let e = AppError::msg(format!(
+    // the rule check comes first: a write never reaches the database
+    let read = readonly::check(&sql, s.dialect());
+    let allowed = match c.ai_rows(Caller::Udb, readonly::statement(&read)) {
+        Rows::RefuseAccess => Err(AppError::msg(format!(
             "Connection \"{}\" allows schema only for AI (Claude access: Schema). Use `udb tables` / `describe`, or set Claude access to Data in the connection settings.",
             c.name
-        ));
-        log(false, Some(format!("Blocked: {e}")), None);
-        return blocked(e);
-    }
-    // the rule check comes first: a write never reaches the database
-    let statement = match readonly::check(&sql, s.dialect()) {
+        ))),
+        // a `never` in the rules excludes this
+        Rows::AskFirst => Err(AppError::msg(format!("Queries on \"{}\" need your approval, and `udb` cannot ask for it. Use the Claude panel in uDB.", c.name))),
+        Rows::RefuseStatement => Err(readonly::refused(read)),
+        Rows::Run => read,
+    };
+    let statement = match allowed {
         Ok(st) => st,
         Err(e) => {
             log(false, Some(format!("Blocked: {e}")), None);

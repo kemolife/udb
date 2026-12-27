@@ -1,3 +1,4 @@
+use crate::features::{ai_access, app};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
@@ -17,6 +18,18 @@ pub enum Environment {
     Dev,
     Staging,
     Prod,
+}
+
+/// For the rules. The compiled types cannot be saved to a file, so the app keeps its own.
+impl From<Environment> for app::Environment {
+    fn from(e: Environment) -> Self {
+        match e {
+            Environment::Local => Self::Local,
+            Environment::Dev => Self::Dev,
+            Environment::Staging => Self::Staging,
+            Environment::Prod => Self::Prod,
+        }
+    }
 }
 
 /// MySQL transport security
@@ -80,9 +93,37 @@ pub struct ConnectionConfig {
 }
 
 impl ConnectionConfig {
-    /// Production defaults to schema only, every other environment to data.
+    /// The setting, or the default for the environment. Rules: features/ai_access.feature.fel
     pub fn claude_access(&self) -> ClaudeAccess {
-        self.claude_access.unwrap_or(if self.environment == Environment::Prod { ClaudeAccess::Schema } else { ClaudeAccess::Data })
+        let (environment, setting) = self.ai_facts();
+        match (ai_access::AccessInput { environment, setting }).access() {
+            ai_access::Access::Data => ClaudeAccess::Data,
+            ai_access::Access::Schema => ClaudeAccess::Schema,
+            ai_access::Access::Off => ClaudeAccess::Off,
+        }
+    }
+
+    /// Whether Claude and `udb` may know about this connection. Rules: features/ai_access.feature.fel
+    pub fn visible_to_ai(&self) -> bool {
+        let (environment, setting) = self.ai_facts();
+        ai_access::ConnectionInput { environment, setting }.connection() == ai_access::Connection::Visible
+    }
+
+    /// What happens with a query of Claude or `udb`.
+    /// Rules: features/ai_access.feature.fel
+    pub fn ai_rows(&self, caller: ai_access::Caller, statement: ai_access::Statement) -> ai_access::Rows {
+        let (environment, setting) = self.ai_facts();
+        ai_access::RowsInput { caller, environment, setting, statement }.rows()
+    }
+
+    fn ai_facts(&self) -> (ai_access::Environment, ai_access::Setting) {
+        let setting = match self.claude_access {
+            None => ai_access::Setting::NotSet,
+            Some(ClaudeAccess::Data) => ai_access::Setting::Data,
+            Some(ClaudeAccess::Schema) => ai_access::Setting::Schema,
+            Some(ClaudeAccess::Off) => ai_access::Setting::Off,
+        };
+        (self.environment.into(), setting)
     }
 }
 

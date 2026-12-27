@@ -1,3 +1,4 @@
+import { largeEditor, loadFile, setDefault, setEmpty, setNull, typedText, type Content } from '../features/cell_edit';
 import { enumChoices } from './columns';
 import { ENGINES } from './engineConfig';
 import { isSqlExpr, type Cell, type Engine, type SqlKeyword } from './types';
@@ -89,7 +90,8 @@ export function prettyJson(text: string): string | null {
 
 /** Columns whose values reach the app as a hex preview, not their content: never edited as text. */
 export function isBinaryType(type: string, engine: Engine): boolean {
-  return ENGINES[engine].types.binary.test(type);
+  const content = contentOf(type, engine);
+  return content === 'binary' || content === 'maybe_binary';
 }
 
 /** JSON columns whose database refuses invalid JSON */
@@ -97,9 +99,32 @@ export function needsValidJson(type: string, engine: Engine): boolean {
   return ENGINES[engine].types.checksJson && ENGINES[engine].types.json.test(type);
 }
 
-/** Columns the value editor opens: text and JSON. ENUM and SET pick from a menu, and binary values are only a hex preview. */
+/** What a column holds, for the rules in features/cell_edit.feature.fel */
+export function contentOf(type: string, engine: Engine): Content {
+  const types = ENGINES[engine].types;
+  if (enumChoices(type)) return 'choice';
+  if (types.array?.test(type)) return 'other';
+  if (types.sendAsNumber?.test(type)) return 'number';
+  if (types.binary.test(type)) return types.blobText ? 'maybe_binary' : 'binary';
+  if (types.json.test(type)) return 'json';
+  if (nowKeyword(type)) return 'time';
+  if (!isTextLike(type)) return 'number';
+  return types.text && !types.text.test(type) ? 'other' : 'text';
+}
+
+/** Columns the value editor opens */
 export function canOpenInEditor(type: string, engine: Engine): boolean {
-  return !enumChoices(type) && isTextLike(type) && !isBinaryType(type, engine);
+  return largeEditor({ content: contentOf(type, engine) }) === 'offered';
+}
+
+/** Whether the user can type a value (or pick one) for the cell */
+export function canType(type: string, engine: Engine, isNewRow: boolean): boolean {
+  return typedText({ engine, content: contentOf(type, engine), row: isNewRow ? 'new' : 'existing' }) === 'accepted';
+}
+
+/** Whether the cell can be set to NULL: the same answer for every menu */
+export function canSetNull(field: Pick<FieldInfo, 'nullable' | 'primaryKey'>): boolean {
+  return setNull({ empty: field.nullable ? 'allowed' : 'forbidden', key: field.primaryKey ? 'part_of_key' : 'ordinary' }) === 'offered';
 }
 
 /** Whether two cells hold the same value: NULL only equals NULL, an SQL expression only the same expression. */
@@ -137,16 +162,16 @@ export function jsonError(text: string): string | null {
 /** The menu entries a field offers, in display order. */
 export function valueOptions(field: FieldInfo, engine: Engine, isNewRow: boolean, value: Cell): ValueOption[] {
   const out: ValueOption[] = [];
-  if (field.nullable && !field.primaryKey) out.push({ kind: 'null' });
-  // SQLite can't set DEFAULT in an UPDATE; for a new row it simply leaves the column out (MySQL and Postgres can)
-  const hasDefault = field.defaultValue != null || field.autoIncrement || field.nullable;
-  if (hasDefault && (ENGINES[engine].sql.defaultInUpdate || isNewRow)) out.push({ kind: 'default' });
-  if (isTextLike(field.type)) out.push({ kind: 'empty' });
-  const now = nowKeyword(field.type);
+  const cell = { engine, content: contentOf(field.type, engine), row: isNewRow ? 'new' : 'existing' } as const;
+  if (canSetNull(field)) out.push({ kind: 'null' });
+  const hasDefault = field.defaultValue != null || field.autoIncrement;
+  if (setDefault({ ...cell, empty: field.nullable ? 'allowed' : 'forbidden', default: hasDefault ? 'stated' : 'none' }) === 'offered') out.push({ kind: 'default' });
+  if (setEmpty(cell) === 'offered') out.push({ kind: 'empty' });
+  const now = cell.content === 'time' ? nowKeyword(field.type) : null;
   if (now) out.push({ kind: 'now', keyword: now });
   const pretty = typeof value === 'string' ? prettyJson(value) : null;
   if (pretty !== null && pretty !== value) out.push({ kind: 'pretty' });
-  if (isTextLike(field.type)) out.push({ kind: 'file' });
+  if (loadFile(cell) === 'offered') out.push({ kind: 'file' });
   return out;
 }
 

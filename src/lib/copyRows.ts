@@ -1,12 +1,17 @@
 import { editedValue, rowKeyString, setCell, type Changes } from './changes';
 import { isBooleanType } from './columns';
 import { ENGINES } from './engineConfig';
-import { isBinaryType, isTextLike } from './fieldValues';
+import { contentOf, isBinaryType, isTextLike } from './fieldValues';
 import type { Cell, ColumnInfo, Engine, RowValues } from './types';
+
+/** MySQL shows BIT(2) and longer as hex. Saved as text, that is another value or an error. */
+function isBitHex(type: string, value: Cell, engine: Engine): boolean {
+  return typeof value === 'string' && /^0x/i.test(value) && contentOf(type, engine) === 'number';
+}
 
 /** The app only has a cut hex preview of this value: writing it back would store the preview */
 export function isPreview(type: string, value: Cell, engine: Engine): boolean {
-  return value !== null && (isBinaryType(type, engine) || (typeof value === 'string' && !!ENGINES[engine].types.blobText?.test(value)));
+  return value !== null && (isBinaryType(type, engine) || isBitHex(type, value, engine) || (typeof value === 'string' && !!ENGINES[engine].types.blobText?.test(value)));
 }
 
 /** The values of a copy of a row, without its primary key (a repeated one can't be saved). `left` names the binary columns that could not be copied. */
@@ -94,7 +99,7 @@ export function pasteCells(c: Changes, table: string[][], p: PasteInto): { chang
       const col = info.get(name);
       if (!col) return;
       const original = isNew ? null : p.original(row, name);
-      if (col.generated || isBinaryType(col.dataType, p.engine) || isPreview(col.dataType, original, p.engine)) {
+      if (col.generated || isBinaryType(col.dataType, p.engine) || isPreview(col.dataType, original, p.engine) || isBitHex(col.dataType, text, p.engine)) {
         if (text !== '') left.add(name);
         return;
       }

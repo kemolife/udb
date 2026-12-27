@@ -67,7 +67,7 @@ fn literal(v: &Value, col: &Column) -> String {
         Value::UInt(u) => u.to_string(),
         Value::Float(f) => f.to_string(),
         Value::Double(d) => d.to_string(),
-        other => quote_str(&other.as_sql(true).trim_matches('\'').to_string()),
+        other => quote_str(other.as_sql(true).trim_matches('\'')),
     }
 }
 

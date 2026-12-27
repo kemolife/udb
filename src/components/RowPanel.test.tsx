@@ -39,6 +39,8 @@ it('text and JSON fields have a button for the value editor; ENUM, SET and binar
   );
   const expand = host.querySelectorAll<HTMLButtonElement>('[data-testid="field-expand"]');
   expect([...expand].map((b) => b.getAttribute('aria-label'))).toEqual(['Open payload in editor', 'Open notes in editor']);
+  // `hash` shows a cut preview of the BLOB: nothing can be typed over it
+  expect([...host.querySelectorAll('[data-testid="row-field"]')].map((f) => f.querySelector('input:not([type="search"]), textarea')?.hasAttribute('readonly') ?? null)).toEqual([false, false, true, null, null, false]);
   act(() => expand[1].click());
   expect(onOpenEditor).toHaveBeenCalledWith(1);
   act(() => root.unmount());

@@ -19,10 +19,10 @@ import {
 } from '../lib/changes';
 import { columnMeta } from '../lib/columns';
 import { duplicateValues, parseClipboard, pasteCells } from '../lib/copyRows';
-import { canOpenInEditor } from '../lib/fieldValues';
+import { canOpenInEditor, canSetNull } from '../lib/fieldValues';
 import { exportRows, formatRows } from '../lib/export';
 import { compileFilter, ruleForValue, type FilterRule } from '../lib/filters';
-import { isServer, prodLocked, splitTableKey } from '../lib/engine';
+import { isServer, prodLocked, splitTableKey, writesRefused } from '../lib/engine';
 import { ENGINES } from '../lib/engineConfig';
 import { structureWithKeys } from '../lib/virtualKeys';
 import { useReferencing, useSchema, useVirtualKeys } from '../store/schema';
@@ -55,15 +55,16 @@ export default function DataTab({ tab, active }: { tab: TableTab; active: boolea
   const toggleRowPanel = useApp((s) => s.toggleRowPanel);
   const id = session.connectionId;
   const engine = session.config.engine;
-  const { schemas, locksProdWrites } = ENGINES[engine];
+  const { schemas } = ENGINES[engine];
+  const writeLock = prodLocked(session.config);
   const database = isServer(engine) ? tab.database : null;
   // Postgres: the tab's own schema (null = the server default, `public`); MySQL and SQLite have none
   const schema = schemas ? (tab.schema ?? null) : null;
   // prod Postgres: everything runs read-only until this tab unlocks writes
   const unlocked = !!tab.writesUnlocked;
-  const locked = prodLocked(session.config) && !unlocked;
-  /** the schema and the unlock go along only where the engine has them */
-  const writeOpts = { ...(schemas ? { schema } : {}), ...(locksProdWrites ? { unlocked } : {}) };
+  const locked = writesRefused(session.config, unlocked);
+  /** the schema and the unlock go along only where the connection has them */
+  const writeOpts = { ...(schemas ? { schema } : {}), ...(writeLock ? { unlocked } : {}) };
   // read when a load starts; unlocking does not reload the rows
   const unlockedRef = useRef(unlocked);
   unlockedRef.current = unlocked;
@@ -141,7 +142,7 @@ export default function DataTab({ tab, active }: { tab: TableTab; active: boolea
     setLoading(true);
     setError(null);
     setStaleError(null);
-    const unlock = locksProdWrites ? unlockedRef.current : undefined;
+    const unlock = writeLock ? unlockedRef.current : undefined;
     try {
       const res = await api.selectPage(id, request, tab.id, unlock);
       if (seq !== loadSeq.current) return;
@@ -298,7 +299,7 @@ export default function DataTab({ tab, active }: { tab: TableTab; active: boolea
   );
   const openEditor = (row: number, col: number) => {
     const info = structure?.columns.find((c) => c.name === columns[col].name);
-    setEditorCell({ row: rowId(row), column: columns[col].name, type: columnType(col), nullable: !!info && info.nullable && !info.primaryKey, value: getValue(row, col) });
+    setEditorCell({ row: rowId(row), column: columns[col].name, type: columnType(col), nullable: !!info && canSetNull(info), value: getValue(row, col) });
   };
   /** where the editor's row is now; -1 when it is gone */
   const editorRow = useMemo(() => {
@@ -446,7 +447,7 @@ export default function DataTab({ tab, active }: { tab: TableTab; active: boolea
     quietRunning.current = true;
     const seq = ++loadSeq.current;
     try {
-      const res = await api.selectPage(id, request, tab.id, locksProdWrites ? unlockedRef.current : undefined);
+      const res = await api.selectPage(id, request, tab.id, writeLock ? unlockedRef.current : undefined);
       if (seq !== loadSeq.current) return;
       if (busyRef.current()) return; // not shown: the next focus tries again
       setStaleError(null);
@@ -876,6 +877,8 @@ export default function DataTab({ tab, active }: { tab: TableTab; active: boolea
           value={getValue(cellMenu.row, cellMenu.col)}
           row={Object.fromEntries(columns.map((c, i) => [c.name, getValue(cellMenu.row, i)]))}
           editable={editable && getRowState(cellMenu.row) !== 'deleted'}
+          // without the structure the database decides
+          canSetNull={canSetNull(meta?.[cellMenu.col]?.field ?? { nullable: true, primaryKey: false })}
           foreignKey={meta?.[cellMenu.col]?.foreignKey ?? null}
           onFilter={(rule) => {
             if (filterMode === 'sql') updateTab(tab.id, { filterMode: 'chips' });

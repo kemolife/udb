@@ -15,6 +15,17 @@ it('duplicates a row without its key, generated and binary values', () => {
   expect(duplicateValues([col('v', 'text')], 'mysql', () => '0xCAFE')).toEqual({ values: { v: '0xCAFE' }, left: [] });
 });
 
+it('copies BIT(1), but not the hex of a longer BIT', () => {
+  const bits = [pk({ autoIncrement: true }), col('flag', 'bit(1)'), col('mask', 'bit(8)')];
+  const row: Record<string, Cell> = { id: 1, flag: 1, mask: '0xA5' };
+  expect(duplicateValues(bits, 'mysql', (c) => row[c])).toEqual({ values: { flag: 1 }, left: ['mask'] });
+  const paste = pasteCells(emptyChanges(), [['1', '0xA5']], {
+    engine: 'mysql', structure: bits, columns: ['flag', 'mask'], row: 0, loaded: 0, nextId: () => 'bits', keyOf: () => null, original: () => null,
+  });
+  expect(paste.changes.inserts.map((i) => i.values)).toEqual([{ flag: 1 }]);
+  expect(paste.left).toEqual(['mask']);
+});
+
 it('reads tables, but keeps several lines of text in one cell', () => {
   expect(parseClipboard('', 'a\tb\r\nc\t\r\n')).toEqual([['a', 'b'], ['c', '']]);
   expect(parseClipboard('', '{\n\t"a": 1\n}')).toEqual([['{\n\t"a": 1\n}']]);

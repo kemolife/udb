@@ -13,7 +13,7 @@ function mount(onOpenEditor?: () => void) {
   const noop = () => {};
   act(() =>
     root.render(
-      <CellMenu x={10} y={10} column="body" value="text" row={{ body: 'text' }} editable foreignKey={null} onFilter={noop} onOpenRelated={noop} onOpenEditor={onOpenEditor} onSetNull={noop} onDeleteRow={noop} onClose={onClose} />,
+      <CellMenu x={10} y={10} column="body" value="text" row={{ body: 'text' }} editable canSetNull foreignKey={null} onFilter={noop} onOpenRelated={noop} onOpenEditor={onOpenEditor} onSetNull={noop} onDeleteRow={noop} onClose={onClose} />,
     ),
   );
   const items = () => [...document.querySelectorAll<HTMLButtonElement>('[data-testid="cell-menu"] button')];

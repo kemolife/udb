@@ -3,6 +3,7 @@ import type { Engine } from './types';
 /**
  * Everything that differs between the database engines, in one place. A new engine gets its own entry here;
  * the rest of the app asks for a feature (`ENGINES[engine].schemas`), never for an engine by name.
+ * What the user may do (prod writes, which values a cell takes) is decided by the rules in features/*.fel, not here.
  */
 export interface EngineConfig {
   label: 'MySQL' | 'SQLite' | 'PostgreSQL';
@@ -10,8 +11,6 @@ export interface EngineConfig {
   server: { port: number; user: string } | null;
   /** databases have schemas: tabs, the sidebar and saved data are kept per schema */
   schemas: boolean;
-  /** prod connections run read-only until a tab unlocks writes */
-  locksProdWrites: boolean;
   /** what the connection form says about a prod connection */
   prodHint: string;
   /** a script runs in one transaction: a failing statement rolls back the ones before it */
@@ -38,8 +37,6 @@ export interface EngineConfig {
     like: 'LIKE' | 'ILIKE';
     /** no implicit casts: LIKE needs a text column, and boolean = 1 is an error */
     strictTypes: boolean;
-    /** an UPDATE can set a column to DEFAULT */
-    defaultInUpdate: boolean;
   };
   types: {
     /** the app only gets a cut hex preview of these values, not their content: never edited as text */
@@ -50,6 +47,10 @@ export interface EngineConfig {
     checksJson: boolean;
     /** columns whose digits must be sent as a number, not as text; null: none */
     sendAsNumber: RegExp | null;
+    /** types that hold any text; the others have a text form of their own (uuid, inet…). null: every type the app does not know holds text */
+    text: RegExp | null;
+    /** array types; null: the engine has none */
+    array: RegExp | null;
     /** any column can hold a binary value whatever its type, shown like this; null: only the `binary` types do */
     blobText: RegExp | null;
   };
@@ -62,7 +63,6 @@ export const ENGINES: Record<Engine, EngineConfig> = {
     label: 'MySQL',
     server: { port: 3306, user: 'root' },
     schemas: false,
-    locksProdWrites: false,
     prodHint: ASKS_ON_PROD,
     scriptInTransaction: false,
     backup: {
@@ -79,7 +79,6 @@ export const ENGINES: Record<Engine, EngineConfig> = {
       booleans: { true: '1', false: '0' },
       like: 'LIKE',
       strictTypes: false,
-      defaultInUpdate: true,
     },
     types: {
       binary: /^\s*((tiny|medium|long)?blob|(var)?binary|bit\b|geometry|point|linestring|polygon|multi(point|linestring|polygon)|geometrycollection)/i,
@@ -87,6 +86,8 @@ export const ENGINES: Record<Engine, EngineConfig> = {
       checksJson: true,
       // text sent to a BIT column is read as bytes: '1' is 0x31, too long for BIT(1)
       sendAsNumber: /^\s*bit\b/i,
+      text: null,
+      array: null,
       blobText: null,
     },
   },
@@ -94,7 +95,6 @@ export const ENGINES: Record<Engine, EngineConfig> = {
     label: 'PostgreSQL',
     server: { port: 5432, user: 'postgres' },
     schemas: true,
-    locksProdWrites: true,
     prodHint: 'Read-only in uDB. A tab can unlock writes after a confirmation; Claude and udb always stay read-only.',
     scriptInTransaction: true,
     backup: null,
@@ -108,7 +108,6 @@ export const ENGINES: Record<Engine, EngineConfig> = {
       // ignores case like MySQL's default collation does
       like: 'ILIKE',
       strictTypes: true,
-      defaultInUpdate: true,
     },
     types: {
       // whole names only: `json[]` is an array literal (`{…}`), not JSON. bit and point arrive as plain text.
@@ -116,6 +115,8 @@ export const ENGINES: Record<Engine, EngineConfig> = {
       json: /^\s*jsonb?\s*$/i,
       checksJson: true,
       sendAsNumber: null,
+      text: /^\s*(text|citext|name|bpchar|"char"|varchar|char|character( varying)?)\s*(\(\d+\))?\s*$/i,
+      array: /\[\]\s*$/,
       blobText: null,
     },
   },
@@ -123,7 +124,6 @@ export const ENGINES: Record<Engine, EngineConfig> = {
     label: 'SQLite',
     server: null,
     schemas: false,
-    locksProdWrites: false,
     prodHint: ASKS_ON_PROD,
     scriptInTransaction: false,
     backup: {
@@ -140,7 +140,6 @@ export const ENGINES: Record<Engine, EngineConfig> = {
       booleans: { true: '1', false: '0' },
       like: 'LIKE',
       strictTypes: false,
-      defaultInUpdate: false,
     },
     types: {
       // the declared type is only a hint: any column can hold a blob, so the backend also refuses to overwrite one
@@ -148,6 +147,8 @@ export const ENGINES: Record<Engine, EngineConfig> = {
       json: /^\s*jsonb?\b/i,
       checksJson: false,
       sendAsNumber: null,
+      text: null,
+      array: null,
       blobText: /^0x[0-9A-F]*…?$/,
     },
   },
