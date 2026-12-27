@@ -371,7 +371,7 @@ export default function StartScreen({ embedded = false }: { embedded?: boolean }
             )}
         </div>
       </div>
-      <div className="flex h-10 shrink-0 items-center justify-between border-t border-line px-4 text-[11.5px] text-ink-3">
+      <div className="flex h-10 shrink-0 items-center gap-2 border-t border-line px-4 text-[11.5px] text-ink-3">
         <span>MySQL · PostgreSQL · SQLite</span>
         <div className="flex-1" />
         <button className="btn btn-ghost h-7" onClick={installCli} title="Put the udb command in ~/.local/bin: agents can run read-only queries on open connections" data-testid="install-cli">
