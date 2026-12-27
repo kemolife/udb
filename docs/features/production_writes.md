@@ -12,6 +12,7 @@ When a tab may change data, and when uDB asks first.
 | environment | local, dev, staging, prod | Set for each connection. |
 | tab | locked, unlocked | `unlocked` after the user clicks Unlock writes in this tab, for the database it shows now. |
 | script | reads_only, changes_data | The SQL of a run. Edits in the grid always go through the review dialog. |
+| rows | some, every | `every`: the SQL has an UPDATE or DELETE without WHERE. |
 
 ## What never happens
 
@@ -19,7 +20,8 @@ When a tab may change data, and when uDB asks first.
 |---|---|
 | a locked production tab changes PostgreSQL data | engine is postgres and environment is prod and tab is locked and writes is allowed |
 | production changes without a question | environment is prod and script is changes_data and writes is allowed and question is none |
-| uDB asks about a change that the server refuses | writes is refused and question is production |
+| uDB asks about a change that the server refuses | writes is refused and (question is production or every_row_question is asked) |
+| every row changes without a question | rows is every and writes is allowed and every_row_question is none |
 
 ## Protection
 
@@ -65,3 +67,22 @@ Confirmed cases:
 | a change on production MySQL asks first | engine is mysql, environment is prod, script is changes_data | production |
 | an unlocked PostgreSQL tab still asks | engine is postgres, environment is prod, tab is unlocked, script is changes_data | production |
 | a locked PostgreSQL tab does not ask | engine is postgres, environment is prod, tab is locked | none |
+
+## Every row question
+
+Whether uDB asks before it changes every row of a table. On production this comes before the other question.
+
+Possible results: none, asked.
+
+| Rule | When | Result | Why |
+|---|---|---|---|
+| Cannot change rows | writes is refused | none | The server refuses the change, so there is nothing to confirm. |
+| Some rows | rows is some | none | The SQL says which rows it changes. |
+| All rows | rows is every and writes is allowed | asked | A missing WHERE is often a mistake, on every connection. |
+
+Confirmed cases:
+
+| Case | When | Result |
+|---|---|---|
+| UPDATE without WHERE on a local database | environment is local, rows is every | asked |
+| UPDATE without WHERE in a locked production tab | engine is postgres, environment is prod, tab is locked, rows is every | none |

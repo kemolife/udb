@@ -32,7 +32,18 @@ for file in features/*.fel; do
   name=$(basename "$file")
   name=${name%.feature.fel}
   name=${name%.words.fel}
-  "$fel" feature build "$file" -o "src-tauri/src/features/$name.rs" "$@"
-  "$fel" feature build "$file" -o "src/features/$name.ts" "$@"
-  "$fel" feature build "$file" -o "docs/features/$name.md" "$@"
+  # the side of the app that asks these rules
+  case $name in
+    ai_system_data) sides=rust ;;
+    filter_value | table_editing) sides=typescript ;;
+    *) sides="rust typescript" ;;
+  esac
+  for side in $sides page; do
+    case $side in
+      rust) out=src-tauri/src/features/$name.rs ;;
+      typescript) out=src/features/$name.ts ;;
+      page) out=docs/features/$name.md ;;
+    esac
+    "$fel" feature build "$file" -o "$out" "$@"
+  done
 done

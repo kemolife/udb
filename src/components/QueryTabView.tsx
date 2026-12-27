@@ -8,7 +8,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { format as formatSql } from 'sql-formatter';
 import { api, confirmDialog, pickSavePath } from '../lib/api';
 import { codeMirrorDialect } from '../lib/cmDialect';
-import { asksBeforeRun, isServer, prodLocked, sqlDialectName } from '../lib/engine';
+import { asksBeforeEveryRow, asksBeforeRun, isServer, prodLocked, sqlDialectName } from '../lib/engine';
 import { ENGINES } from '../lib/engineConfig';
 import { setStatements, statementGutter, statementsField, toEditorStatements } from '../lib/statementGutter';
 import { lintStatement, searchPathTables, updatesAllRows } from '../lib/sqlAssist';
@@ -102,8 +102,8 @@ export default function QueryTabView({ tab, active }: { tab: QueryTab; active: b
   const runText = useCallback(
     async (text: string) => {
       if (running || !text.trim()) return;
-      // UPDATE / DELETE without WHERE: changes every row, ask first
-      const allRows = (await api.splitStatements(text, engine)).map((p) => p.text).filter(updatesAllRows);
+      // UPDATE / DELETE without WHERE: changes every row, ask first (rules: features/production_writes.feature.fel)
+      const allRows = asksBeforeEveryRow(session.config, unlocked) ? (await api.splitStatements(text, engine)).map((p) => p.text).filter(updatesAllRows) : [];
       if (allRows.length && !(await confirmDialog(`This changes EVERY row (no WHERE):\n\n${allRows.map((t) => t.slice(0, 200)).join('\n\n')}\n\nRun it?`, { title: 'No WHERE', danger: true }))) return;
       // a locked tab runs read-only on the server, so nothing can change: no question needed
       if (await asksBeforeRun(session.config, unlocked, () => api.isReadOnly(text, engine))) {

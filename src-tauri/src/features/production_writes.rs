@@ -17,6 +17,12 @@ pub enum Script {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Rows {
+    Some,
+    Every,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Protection {
     None,
     WriteLock,
@@ -32,6 +38,12 @@ pub enum Writes {
 pub enum Question {
     None,
     Production,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EveryRowQuestion {
+    None,
+    Asked,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -98,6 +110,30 @@ impl QuestionInput {
             (Environment::Local | Environment::Dev | Environment::Staging, _, _) => Question::None,
             // change_on_production: On production the user confirms every run that changes data or schema.
             (Environment::Prod, Script::ChangesData, Writes::Allowed) => Question::Production,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EveryRowQuestionInput {
+    pub engine: Engine,
+    pub environment: Environment,
+    pub tab: Tab,
+    pub rows: Rows,
+}
+
+impl EveryRowQuestionInput {
+    pub fn every_row_question(&self) -> EveryRowQuestion {
+        let writes = WritesInput { engine: self.engine, environment: self.environment, tab: self.tab }.writes();
+        // several rules may apply, and the first one decides
+        #[allow(unreachable_patterns)]
+        match (self.rows, writes) {
+            // cannot_change_rows: The server refuses the change, so there is nothing to confirm.
+            (_, Writes::Refused) => EveryRowQuestion::None,
+            // some_rows: The SQL says which rows it changes.
+            (Rows::Some, _) => EveryRowQuestion::None,
+            // all_rows: A missing WHERE is often a mistake, on every connection.
+            (Rows::Every, Writes::Allowed) => EveryRowQuestion::Asked,
         }
     }
 }

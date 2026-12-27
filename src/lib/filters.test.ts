@@ -96,4 +96,16 @@ describe('filter rules', () => {
     expect(ruleCondition(rule('id', 'contains', '1'), 'mysql', types)).toBe("`id` LIKE '%1%' ESCAPE '!'");
     expect(ruleCondition(rule('id', 'is empty'), 'sqlite', types)).toBe(`("id" IS NULL OR "id" = '')`);
   });
+
+  it('Postgres: a number is quoted for types that are not numbers but have `int` or `bit` in the name', () => {
+    const where = (type: string, value = '1') => ruleCondition(newRule('c', '=', value), 'postgres', { c: type });
+    for (const type of ['interval', 'point', 'int4range', 'integer[]', 'numeric(10,2)[]', 'bit(1)', 'bit varying(8)']) expect(where(type), type).toBe(`"c" = '1'`);
+    for (const type of ['integer', 'smallint', 'bigint', 'numeric(10,2)', 'real', 'double precision']) expect(where(type, '1.5'), type).toBe(`"c" = 1.5`);
+  });
+
+  it('MySQL: the values of an ENUM do not make it a number column', () => {
+    const where = (type: string) => ruleCondition(newRule('c', '=', '1'), 'mysql', { c: type });
+    expect(where("enum('1','print')")).toBe("`c` = '1'"); // = 1 would be the first value, not '1'
+    for (const type of ['int', 'tinyint(1)', 'bigint unsigned', 'decimal(10,2)', 'bit(8)', 'year']) expect(where(type), type).toBe('`c` = 1');
+  });
 });

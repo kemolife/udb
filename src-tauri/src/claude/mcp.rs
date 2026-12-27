@@ -199,7 +199,7 @@ async fn run_tool(state: &AppState, chat_id: &str, name: &str, a: &ToolArgs) -> 
             let db = database(&chat, &c, a);
             guard(&s, db.as_deref()).await?;
             let schema = active_schema(state, &c, a.schema.as_deref());
-            readonly::blocked_schema(schema.as_deref())?;
+            readonly::blocked_place(c.engine, db.as_deref(), schema.as_deref())?;
             let objects = s.objects(db.as_deref(), schema.as_deref()).await?;
             text_output(&objects, Some(objects.len()))
         }
@@ -209,7 +209,7 @@ async fn run_tool(state: &AppState, chat_id: &str, name: &str, a: &ToolArgs) -> 
             let db = database(&chat, &c, a);
             guard(&s, db.as_deref()).await?;
             let schema = active_schema(state, &c, a.schema.as_deref());
-            readonly::blocked_schema(schema.as_deref())?;
+            readonly::blocked_place(c.engine, db.as_deref(), schema.as_deref())?;
             let structure = s.structure(db.as_deref(), schema.as_deref(), table).await?;
             text_output(&structure, None)
         }
@@ -225,7 +225,7 @@ async fn run_tool(state: &AppState, chat_id: &str, name: &str, a: &ToolArgs) -> 
             let sql = read?; // the rules refused it already if it failed the check
             let db = database(&chat, &c, a);
             let schema = active_schema(state, &c, a.schema.as_deref());
-            readonly::blocked_schema(schema.as_deref())?; // None for MySQL and SQLite
+            readonly::blocked_place(c.engine, db.as_deref(), schema.as_deref())?;
             guard(&s, db.as_deref()).await?;
             if ask
                 && !state.claude.approvals.ask(&state.claude.hub, chat_id, &c.id, &c.name, sql, APPROVAL_TIMEOUT).await

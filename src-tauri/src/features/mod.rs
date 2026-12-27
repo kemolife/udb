@@ -4,6 +4,8 @@
 #[rustfmt::skip]
 pub mod ai_access;
 #[rustfmt::skip]
+pub mod ai_system_data;
+#[rustfmt::skip]
 pub mod app;
 #[rustfmt::skip]
 pub mod cell_edit;

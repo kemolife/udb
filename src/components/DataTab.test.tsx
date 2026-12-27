@@ -101,3 +101,20 @@ it('edits a new row', async () => {
   await click('value-apply');
   expect(notes()[2]).toEqual([null, 'new']);
 });
+
+it.each([
+  ['a view', 'mysql', 'view', true, 'View · read-only'],
+  ['a table without a primary key', 'mysql', 'table', false, 'Read-only · no primary key'],
+  ['a locked production table', 'postgres', 'table', true, 'Read-only · prod'],
+  ['a locked production table without a primary key', 'postgres', 'table', false, 'Read-only · no primary key'],
+] as const)('%s is read-only and says why', async (_, engine, objectKind, hasKey, text) => {
+  vi.mocked(api.tableStructure).mockResolvedValue({ ...structure, columns: [column('id', 'int', hasKey), column('notes', 'text')] });
+  const tab: TableTab = { id: 'other', kind: 'table', table: 't', objectKind, view: 'data', database: 'db' };
+  const session = { connectionId: 'c', config: { id: 'c', name: 'c', engine, environment: 'prod' }, schemas: [] };
+  act(() => useApp.setState({ workspaces: { c: { session, tabs: [tab], activeTabId: 'other', dirtyTabs: {} } } } as never));
+  await act(async () => root.render(<ConnectionScope id="c"><DataTab key="other" tab={tab} active /></ConnectionScope>));
+  const notes = ['View · read-only', 'Read-only · no primary key', 'Read-only · prod'].filter((n) => document.body.textContent!.includes(n));
+  expect(notes).toEqual([text]);
+  expect(grid.editable).toBe(false);
+  expect((q('add-row') as HTMLButtonElement).disabled).toBe(true);
+});

@@ -22,6 +22,7 @@ import { duplicateValues, parseClipboard, pasteCells } from '../lib/copyRows';
 import { canOpenInEditor, canSetNull } from '../lib/fieldValues';
 import { exportRows, formatRows } from '../lib/export';
 import { compileFilter, ruleForValue, type FilterRule } from '../lib/filters';
+import { editing, note } from '../features/table_editing';
 import { isServer, prodLocked, splitTableKey, writesRefused } from '../lib/engine';
 import { ENGINES } from '../lib/engineConfig';
 import { structureWithKeys } from '../lib/virtualKeys';
@@ -217,9 +218,11 @@ export default function DataTab({ tab, active }: { tab: TableTab; active: boolea
     [columns, structure, pkColumns, meta],
   );
   const onlyKeys = () => setHidden(columnChoices.filter((c) => !c.key).map((c) => c.name));
-  const editableTable = tab.objectKind === 'table' && pkColumns.length > 0 && !!result && pkColumns.every((pk) => columns.some((c) => c.name === pk));
-  // a locked prod Postgres tab shows the rows but takes no edits until "Unlock writes"
-  const editable = editableTable && !locked;
+  // rules: features/table_editing.feature.fel
+  const key = !result || !structure ? 'unknown' : pkColumns.length > 0 && pkColumns.every((pk) => columns.some((c) => c.name === pk)) ? 'complete' : 'missing';
+  const editFacts = { kind: tab.objectKind, key, writes: locked ? 'refused' : 'allowed' } as const;
+  const editable = editing(editFacts) === 'on';
+  const readOnlyNote = note(editFacts);
   const loadedCount = result?.rows.length ?? 0;
   const rowCount = loadedCount + changes.inserts.length;
 
@@ -733,7 +736,7 @@ export default function DataTab({ tab, active }: { tab: TableTab; active: boolea
         )}
 
         <BottomBar>
-          <button className="btn btn-ghost h-7 gap-1.5 px-2" onClick={addRow} disabled={!editable} title={editableTable && locked ? LOCKED_HINT : 'Add a row'} data-testid="add-row">
+          <button className="btn btn-ghost h-7 gap-1.5 px-2" onClick={addRow} disabled={!editable} title={readOnlyNote === 'locked' ? LOCKED_HINT : 'Add a row'} data-testid="add-row">
             <Plus size={14} /> <span className="@max-[720px]:hidden">Add row</span>
           </button>
           <CopyRowsMenu
@@ -762,13 +765,13 @@ export default function DataTab({ tab, active }: { tab: TableTab; active: boolea
               </button>
             </>
           )}
-          {!editableTable && result && tab.objectKind === 'table' && structure && <span className="ml-1 whitespace-nowrap text-[11.5px] text-ink-3">Read-only · no primary key</span>}
-          {editableTable && locked && (
+          {readOnlyNote === 'no_primary_key' && <span className="ml-1 whitespace-nowrap text-[11.5px] text-ink-3">Read-only · no primary key</span>}
+          {readOnlyNote === 'locked' && (
             <span className="ml-1 whitespace-nowrap text-[11.5px] text-ink-3" title={LOCKED_HINT} data-testid="locked-note">
               Read-only · prod
             </span>
           )}
-          {tab.objectKind === 'view' && <span className="ml-1 whitespace-nowrap text-[11.5px] text-ink-3">View · read-only</span>}
+          {readOnlyNote === 'view' && <span className="ml-1 whitespace-nowrap text-[11.5px] text-ink-3">View · read-only</span>}
 
           {staleError && !error && (
             <span className="ml-1 shrink-0 whitespace-nowrap text-[11.5px] text-danger" title={`Couldn’t refresh, these rows are older: ${staleError}`} data-testid="stale-note">

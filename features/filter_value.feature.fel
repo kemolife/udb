@@ -1,0 +1,90 @@
+feature filter_value
+  "How a table filter compares a column with the text that the user typed."
+
+use app
+
+given engine: Engine
+given column: number | boolean | bits | text | other
+  "What the column holds. `bits` is the BIT type. `other` is everything else, such as dates, JSON, intervals, ranges and arrays."
+given value: number | words
+  "Whether the typed text is a plain number such as 5 or -1.5."
+
+decide literal: plain | quoted
+  "How the value goes into the SQL: 5 or '5'."
+
+rule number_in_number_column
+  when column is number and value is number
+  then plain
+  because "PostgreSQL refuses '1.5' for a whole-number column, but it can compare the column with 1.5."
+
+rule zero_or_one
+  when column is boolean or bits and value is number and engine is mysql or sqlite
+  then plain
+  because "MySQL and SQLite keep these values as numbers."
+
+rule postgres_boolean_or_bits
+  when column is boolean or bits and engine is postgres
+  then quoted
+  because "PostgreSQL cannot compare them with a number, but it reads '1'."
+
+rule not_a_number_column
+  when column is text or other
+  then quoted
+  because "The database turns the text into the type of the column. A number would be an error for a PostgreSQL interval, range or array."
+
+rule words
+  when value is words
+  then quoted
+  because "Only a number can go without quotes."
+
+case "an interval column in PostgreSQL"
+  when engine is postgres, column is other, value is number
+  then quoted
+
+case "a BIT column in PostgreSQL"
+  when engine is postgres, column is bits, value is number
+  then quoted
+
+case "a BIT column in MySQL"
+  when engine is mysql, column is bits, value is number
+  then plain
+
+case "a price"
+  when column is number, value is number
+  then plain
+
+decide text_search: direct | as_text
+  "Whether `contains` and other text searches turn the column into text first."
+
+rule postgres_not_text
+  when engine is postgres and column is not text
+  then as_text
+  because "LIKE in PostgreSQL works only with text."
+
+rule postgres_text
+  when engine is postgres and column is text
+  then direct
+  because "The column is text already."
+
+rule other_engines
+  when engine is mysql or sqlite
+  then direct
+  because "These databases turn the column into text themselves."
+
+case "part of a number in PostgreSQL"
+  when engine is postgres, column is number
+  then as_text
+
+case "part of a text in PostgreSQL"
+  when engine is postgres, column is text
+  then direct
+
+case "part of a number in MySQL"
+  when engine is mysql, column is number
+  then direct
+
+never "typed words go into the SQL without quotes"
+  when value is words and literal is plain
+
+never "PostgreSQL compares something that is not a number with a number"
+  when engine is postgres and column is not number and literal is plain

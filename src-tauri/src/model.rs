@@ -21,6 +21,16 @@ pub enum Environment {
 }
 
 /// For the rules. The compiled types cannot be saved to a file, so the app keeps its own.
+impl From<Engine> for app::Engine {
+    fn from(e: Engine) -> Self {
+        match e {
+            Engine::Mysql => Self::Mysql,
+            Engine::Postgres => Self::Postgres,
+            Engine::Sqlite => Self::Sqlite,
+        }
+    }
+}
+
 impl From<Environment> for app::Environment {
     fn from(e: Environment) -> Self {
         match e {

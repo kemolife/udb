@@ -9,6 +9,8 @@ given tab: locked | unlocked
   "`unlocked` after the user clicks Unlock writes in this tab, for the database it shows now."
 given script: reads_only | changes_data
   "The SQL of a run. Edits in the grid always go through the review dialog."
+given rows: some | every
+  "`every`: the SQL has an UPDATE or DELETE without WHERE."
 
 decide protection: none | write_lock
   "Whether tabs of this connection start read-only."
@@ -82,6 +84,32 @@ case "a locked PostgreSQL tab does not ask"
   when engine is postgres, environment is prod, tab is locked
   then none
 
+decide every_row_question: none | asked
+  "Whether uDB asks before it changes every row of a table. On production this comes before the other question."
+
+rule cannot_change_rows
+  when writes is refused
+  then none
+  because "The server refuses the change, so there is nothing to confirm."
+
+rule some_rows
+  when rows is some
+  then none
+  because "The SQL says which rows it changes."
+
+rule all_rows
+  when rows is every and writes is allowed
+  then asked
+  because "A missing WHERE is often a mistake, on every connection."
+
+case "UPDATE without WHERE on a local database"
+  when environment is local, rows is every
+  then asked
+
+case "UPDATE without WHERE in a locked production tab"
+  when engine is postgres, environment is prod, tab is locked, rows is every
+  then none
+
 never "a locked production tab changes PostgreSQL data"
   when engine is postgres and environment is prod and tab is locked and writes is allowed
 
@@ -89,4 +117,7 @@ never "production changes without a question"
   when environment is prod and script is changes_data and writes is allowed and question is none
 
 never "uDB asks about a change that the server refuses"
-  when writes is refused and question is production
+  when writes is refused and (question is production or every_row_question is asked)
+
+never "every row changes without a question"
+  when rows is every and writes is allowed and every_row_question is none

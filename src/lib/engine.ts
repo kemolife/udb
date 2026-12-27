@@ -1,4 +1,4 @@
-import { protection, question, writes, type Script } from '../features/production_writes';
+import { everyRowQuestion, protection, question, writes, type Script } from '../features/production_writes';
 import { ENGINES } from './engineConfig';
 import type { ConnectionConfig, DbObject, Engine, QueryResult } from './types';
 
@@ -48,6 +48,11 @@ export async function asksBeforeRun(c: Pick<ConnectionConfig, 'engine' | 'enviro
   const asks = (script: Script) => question({ engine: c.engine, environment: c.environment, tab: unlocked ? 'unlocked' : 'locked', script }) === 'production';
   if (asks('reads_only') === asks('changes_data')) return asks('changes_data');
   return asks((await readsOnly()) ? 'reads_only' : 'changes_data');
+}
+
+/** True when an UPDATE or DELETE without WHERE must be confirmed. */
+export function asksBeforeEveryRow(c: Pick<ConnectionConfig, 'engine' | 'environment'>, unlocked: boolean): boolean {
+  return everyRowQuestion({ engine: c.engine, environment: c.environment, tab: unlocked ? 'unlocked' : 'locked', rows: 'every' }) === 'asked';
 }
 
 /**
