@@ -1,6 +1,6 @@
 import { largeEditor, loadFile, setDefault, setEmpty, setNull, typedText, type Content } from '../features/cell_edit';
 import { enumChoices } from './columns';
-import { ENGINE_TYPES } from './engineTypes';
+import { ENGINES } from './engineConfig';
 import { isSqlExpr, type Cell, type Engine, type SqlKeyword } from './types';
 
 /** One entry of the value menu next to a field in the row panel */
@@ -90,28 +90,25 @@ export function prettyJson(text: string): string | null {
 
 /** Columns whose values reach the app as a hex preview, not their content: never edited as text. */
 export function isBinaryType(type: string, engine: Engine): boolean {
-  return ENGINE_TYPES[engine].binary.test(type);
+  return ENGINES[engine].types.binary.test(type);
 }
 
 /** JSON columns whose database refuses invalid JSON */
 export function needsValidJson(type: string, engine: Engine): boolean {
-  return ENGINE_TYPES[engine].checksJson && ENGINE_TYPES[engine].json.test(type);
+  return ENGINES[engine].types.checksJson && ENGINES[engine].types.json.test(type);
 }
-
-/** Postgres types that hold any text. The others (uuid, inet, arrays…) have a text form of their own. */
-const PG_TEXT = /^(text|citext|name|bpchar|"char"|varchar|char|character( varying)?)\s*(\(\d+\))?$/i;
 
 /** What a column holds, for the rules in features/cell_edit.feature.fel */
 export function contentOf(type: string, engine: Engine): Content {
+  const types = ENGINES[engine].types;
   if (enumChoices(type)) return 'choice';
-  if (engine === 'postgres' && type.trim().endsWith('[]')) return 'other';
-  // MySQL: digits typed into a BIT column are saved as a number (see editedValue)
-  if (engine === 'mysql' && /^\s*bit\b/i.test(type)) return 'number';
-  if (isBinaryType(type, engine)) return engine === 'sqlite' ? 'maybe_binary' : 'binary';
-  if (ENGINE_TYPES[engine].json.test(type)) return 'json';
+  if (types.array?.test(type)) return 'other';
+  if (types.sendAsNumber?.test(type)) return 'number';
+  if (types.binary.test(type)) return types.blobText ? 'maybe_binary' : 'binary';
+  if (types.json.test(type)) return 'json';
   if (nowKeyword(type)) return 'time';
   if (!isTextLike(type)) return 'number';
-  return engine === 'postgres' && !PG_TEXT.test(type.trim()) ? 'other' : 'text';
+  return types.text && !types.text.test(type) ? 'other' : 'text';
 }
 
 /** Columns the value editor opens */
@@ -147,7 +144,7 @@ export function lineBreaks(text: string): 'lf' | 'crlf' | 'mixed' {
 
 /** How the value editor shows a value: JSON for JSON columns and text holding a JSON object or array. */
 export function editorMode(type: string, text: string, engine: Engine): 'json' | 'text' {
-  return ENGINE_TYPES[engine].json.test(type) || (isJsonContainer(text) && jsonError(text) === null) ? 'json' : 'text';
+  return ENGINES[engine].types.json.test(type) || (isJsonContainer(text) && jsonError(text) === null) ? 'json' : 'text';
 }
 
 /** The JSON.parse error of `text`, or null when it parses (or is empty). */

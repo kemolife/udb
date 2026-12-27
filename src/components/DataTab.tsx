@@ -18,17 +18,19 @@ import {
   type History,
 } from '../lib/changes';
 import { columnMeta } from '../lib/columns';
+import { duplicateValues, parseClipboard, pasteCells } from '../lib/copyRows';
 import { canOpenInEditor, canSetNull } from '../lib/fieldValues';
-import { exportRows } from '../lib/export';
+import { exportRows, formatRows } from '../lib/export';
 import { compileFilter, ruleForValue, type FilterRule } from '../lib/filters';
-import { isServer, prodLocked, splitTableKey, writesRefused } from '../lib/engine';
+import { hasWriteLock, isServer, prodLocked, splitTableKey, writesRefused } from '../lib/engine';
+import { ENGINES } from '../lib/engineConfig';
 import { structureWithKeys } from '../lib/virtualKeys';
 import { useReferencing, useSchema, useVirtualKeys } from '../store/schema';
 import type { Relation } from '../lib/diagram';
 import { primaryKeyAt, validRowIndexes } from '../lib/rows';
 import { type Cell, type QueryResult, type RowValues, type SortSpec, type TableStructure } from '../lib/types';
 import { MOD, cx, formatCount, matchKey } from '../lib/ui';
-import { useApp, type TableTab } from '../store/app';
+import { refreshesOnFocus, useApp, type TableTab } from '../store/app';
 import { useWs, useWsActions } from '../store/workspace';
 import DataGrid, { type DataGridHandle, type RowState } from './DataGrid';
 import ReviewDialog from './ReviewDialog';
@@ -36,6 +38,7 @@ import RowPanel from './RowPanel';
 import StructureView from './StructureView';
 import ValueEditor from './ValueEditor';
 import CellMenu from './CellMenu';
+import { CopyRowsMenu } from './CopyButton';
 import ColumnsMenu, { HeaderMenu, type ColumnChoice } from './ColumnsMenu';
 import { loadHidden, saveHidden, visibleIndexes } from '../lib/hiddenColumns';
 import FilterBar, { type FilterBarHandle, type FilterMode } from './FilterBar';
@@ -52,14 +55,16 @@ export default function DataTab({ tab, active }: { tab: TableTab; active: boolea
   const toggleRowPanel = useApp((s) => s.toggleRowPanel);
   const id = session.connectionId;
   const engine = session.config.engine;
+  const { schemas } = ENGINES[engine];
+  const writeLock = hasWriteLock(engine);
   const database = isServer(engine) ? tab.database : null;
   // Postgres: the tab's own schema (null = the server default, `public`); MySQL and SQLite have none
-  const schema = engine === 'postgres' ? (tab.schema ?? null) : null;
+  const schema = schemas ? (tab.schema ?? null) : null;
   // prod Postgres: everything runs read-only until this tab unlocks writes
   const unlocked = !!tab.writesUnlocked;
   const locked = writesRefused(session.config, unlocked);
-  /** Postgres calls carry the schema and the unlock; MySQL and SQLite calls stay as they were */
-  const pgOpts = engine === 'postgres' ? { schema, unlocked } : {};
+  /** the schema and the unlock go along only where the engine has them */
+  const writeOpts = { ...(schemas ? { schema } : {}), ...(writeLock ? { unlocked } : {}) };
   // read when a load starts; unlocking does not reload the rows
   const unlockedRef = useRef(unlocked);
   unlockedRef.current = unlocked;
@@ -96,6 +101,12 @@ export default function DataTab({ tab, active }: { tab: TableTab; active: boolea
   const gridRef = useRef<DataGridHandle>(null);
   const filterRef = useRef<FilterBarHandle>(null);
   const loadSeq = useRef(0);
+  const rowPanelRef = useRef<HTMLDivElement>(null);
+  const focusRefresh = useApp((s) => refreshesOnFocus(s, session.config));
+  /** a refresh on focus is running: another focus does not start a second one */
+  const quietRunning = useRef(false);
+  /** the last refresh on focus failed with this error: the rows shown are older */
+  const [staleError, setStaleError] = useState<string | null>(null);
 
   const changes = history.present;
   const pending = countChanges(changes);
@@ -121,15 +132,19 @@ export default function DataTab({ tab, active }: { tab: TableTab; active: boolea
   const countedFor = useRef<string | null>(null);
   const countSeq = useRef(0);
 
+  const request = useMemo(
+    () => ({ database, ...(schemas ? { schema } : {}), table: tab.table, filter: filter || null, sort, limit, offset }),
+    [database, schemas, schema, tab.table, filter, sort, limit, offset],
+  );
+
   const load = useCallback(async (recount = false) => {
     const seq = ++loadSeq.current;
     setLoading(true);
     setError(null);
-    const request = { database, ...(engine === 'postgres' ? { schema } : {}), table: tab.table, filter: filter || null, sort, limit, offset };
-    // the unlock only goes along on Postgres (other engines ignore it)
-    const unlock = engine === 'postgres' ? unlockedRef.current : undefined;
+    setStaleError(null);
+    const unlock = writeLock ? unlockedRef.current : undefined;
     try {
-      const res = unlock === undefined ? await api.selectPage(id, request, tab.id) : await api.selectPage(id, request, tab.id, unlock);
+      const res = await api.selectPage(id, request, tab.id, unlock);
       if (seq !== loadSeq.current) return;
       setResult(res);
       setSelectedRows([]);
@@ -142,13 +157,15 @@ export default function DataTab({ tab, active }: { tab: TableTab; active: boolea
         const cs = ++countSeq.current;
         setTotal(null);
         setCounting(true);
-        (unlock === undefined ? api.countRows(id, request, tab.id) : api.countRows(id, request, tab.id, unlock))
+        api
+          .countRows(id, request, tab.id, unlock)
           .then((n) => cs === countSeq.current && setTotal(n))
           .catch(() => undefined)
           .finally(() => cs === countSeq.current && setCounting(false));
       }
       if (filter && (recount || tableTotal?.key !== key))
-        (unlock === undefined ? api.countRows(id, { ...request, filter: null }, tab.id) : api.countRows(id, { ...request, filter: null }, tab.id, unlock))
+        api
+          .countRows(id, { ...request, filter: null }, tab.id, unlock)
           .then((n) => setTableTotal({ key, n }))
           .catch(() => undefined);
     } catch (e) {
@@ -157,7 +174,7 @@ export default function DataTab({ tab, active }: { tab: TableTab; active: boolea
       if (seq === loadSeq.current) setLoading(false);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- tableTotal only skips a repeated count
-  }, [id, database, schema, tab.id, tab.table, filter, sort, limit, offset]);
+  }, [id, tab.id, request]);
 
   useEffect(() => {
     if (tab.view === 'data') load();
@@ -299,6 +316,46 @@ export default function DataTab({ tab, active }: { tab: TableTab; active: boolea
     requestAnimationFrame(() => gridRef.current?.selectRow(newRow));
   };
 
+  const isDeleted = (row: number) => getRowState(row) === 'deleted';
+  /** Adds unsaved copies of these rows at the end; the primary key stays empty */
+  const duplicateRows = (rows: number[]) => {
+    if (!editable || !structure || !rows.length) return;
+    const left = new Set<string>();
+    const copies = rows.map((r) => {
+      const copy = duplicateValues(structure.columns, engine, (name) => {
+        const col = columns.findIndex((c) => c.name === name);
+        return col < 0 ? undefined : getValue(r, col);
+      });
+      copy.left.forEach((name) => left.add(name));
+      return copy.values;
+    });
+    const firstNew = rowCount;
+    setHistory((h) => pushChange(h, (c) => copies.reduce((next, values) => addInsert(next, `n${++insertSeq}`, values), c)));
+    if (left.size) toast(`Not copied, binary: ${[...left].join(', ')}`, 'info');
+    requestAnimationFrame(() => gridRef.current?.selectRow(firstNew));
+  };
+
+  const paste = (e: ClipboardEvent) => {
+    const target = gridRef.current?.pasteTarget();
+    if (!target || !structure || !result || !e.clipboardData) return;
+    const table = parseClipboard(e.clipboardData.getData('text/html'), e.clipboardData.getData('text/plain'));
+    if (!table.length) return;
+    e.preventDefault();
+    const out = pasteCells(changes, table, {
+      engine,
+      structure: structure.columns,
+      columns: shownIdx.slice(target.col).map((i) => columns[i].name),
+      row: target.row,
+      loaded: loadedCount,
+      keyOf: rowKey,
+      original: (row, name) => result.rows[row][columns.findIndex((c) => c.name === name)] ?? null,
+      nextId: () => `n${++insertSeq}`,
+    });
+    setHistory((h) => pushChange(h, () => out.changes));
+    const notes = [out.left.length && `Left out, binary or generated: ${out.left.join(', ')}.`, out.cut && 'Columns that did not fit were left out.'].filter(Boolean).join(' ');
+    if (notes) toast(`Pasted. ${notes}`, 'info');
+  };
+
   const deleteRows = useCallback(
     (rows: number[]) => {
       if (!editable || !rows.length) return;
@@ -333,7 +390,7 @@ export default function DataTab({ tab, active }: { tab: TableTab; active: boolea
   const applySave = useCallback(async () => {
     setSaving(true);
     try {
-      const n = engine === 'postgres' ? await api.applyChanges(id, database, tab.table, toChangeSet(changes), pgOpts) : await api.applyChanges(id, database, tab.table, toChangeSet(changes));
+      const n = await api.applyChanges(id, database, tab.table, toChangeSet(changes), writeOpts);
       setReview(null);
       setHistory(emptyHistory());
       toast(`Saved · ${n} row${n === 1 ? '' : 's'} affected`, 'success');
@@ -343,7 +400,7 @@ export default function DataTab({ tab, active }: { tab: TableTab; active: boolea
     } finally {
       setSaving(false);
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- pgOpts is made of engine, schema and unlocked
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- writeOpts is made of engine, schema and unlocked
   }, [id, engine, database, schema, unlocked, tab.table, changes, toast, load]);
 
   const discard = async () => {
@@ -369,6 +426,69 @@ export default function DataTab({ tab, active }: { tab: TableTab; active: boolea
     load(true);
   };
 
+  /** The user is in the middle of something that new rows would disturb. Menus, dialogs and cell editors open in #portal. */
+  const busy = () =>
+    pending > 0 ||
+    saving ||
+    loading ||
+    !!document.getElementById('portal')?.childElementCount ||
+    !!(cellMenu || editorCell || headerMenu || review) ||
+    (!!rowPanelRef.current?.contains(document.activeElement) && !!document.activeElement?.matches('input, textarea, select'));
+  // read again when the rows arrive: an edit may have started meanwhile
+  const busyRef = useRef(busy);
+  busyRef.current = busy;
+
+  /**
+   * The tab or the window got the focus: reloads this page without disturbing the user. The old rows stay until
+   * the new ones are here, the selection and the scroll position are kept, and the row count is not run again.
+   */
+  const quietRefresh = async () => {
+    if (!focusRefresh || !result || error || quietRunning.current || busy()) return;
+    quietRunning.current = true;
+    const seq = ++loadSeq.current;
+    try {
+      const res = await api.selectPage(id, request, tab.id, writeLock ? unlockedRef.current : undefined);
+      if (seq !== loadSeq.current) return;
+      if (busyRef.current()) return; // not shown: the next focus tries again
+      setStaleError(null);
+      // the last page gives the exact total; a total the rows have outgrown is dropped until ⌘R counts again
+      const end = offset + res.rows.length;
+      if (!res.truncated && (res.rows.length || !offset)) {
+        countSeq.current++; // a count still running is older than this
+        setCounting(false);
+        setTotal(end);
+      } else if (res.truncated && total !== null && total <= end) setTotal(null);
+      const sameColumns = JSON.stringify(res.columns) === JSON.stringify(result.columns);
+      if (sameColumns && res.truncated === result.truncated && JSON.stringify(res.rows) === JSON.stringify(result.rows)) return;
+      // the same columns object keeps the column widths
+      setResult(sameColumns ? { ...res, columns: result.columns } : res);
+      const places = new Map<string, number>();
+      res.rows.forEach((_, r) => {
+        const key = primaryKeyAt(res.rows, res.columns, pkColumns, r);
+        if (key) places.set(rowKeyString(key), r);
+      });
+      gridRef.current?.moveSelection((row) => {
+        const key = primaryKeyAt(result.rows, result.columns, pkColumns, row);
+        return (key && places.get(rowKeyString(key))) ?? null;
+      });
+    } catch (e) {
+      if (seq !== loadSeq.current) return;
+      setStaleError((e as Error).message);
+    } finally {
+      quietRunning.current = false;
+    }
+  };
+  const quietRefreshRef = useRef(quietRefresh);
+  quietRefreshRef.current = quietRefresh;
+  const visible = active && tab.view === 'data';
+  useEffect(() => {
+    if (!visible) return;
+    const onFocus = () => void quietRefreshRef.current();
+    onFocus();
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
+  }, [visible]);
+
   // keyboard shortcuts while this tab is visible
   useEffect(() => {
     if (!active || tab.view !== 'data') return;
@@ -390,6 +510,9 @@ export default function DataTab({ tab, active }: { tab: TableTab; active: boolea
       } else if (!typing && matchKey(e, 'mod+backspace')) {
         e.preventDefault();
         deleteRows(validSelected);
+      } else if (!typing && matchKey(e, 'mod+d')) {
+        e.preventDefault();
+        duplicateRows(validSelected.filter((r) => !isDeleted(r)));
       } else if (!typing && matchKey(e, 'mod+z')) {
         e.preventDefault();
         setHistory((h) => undo(h));
@@ -400,6 +523,18 @@ export default function DataTab({ tab, active }: { tab: TableTab; active: boolea
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
+  });
+
+  // ⌘V while this tab is visible, also right after "Add row", when the grid itself has no focus
+  useEffect(() => {
+    if (!active || tab.view !== 'data' || !editable) return;
+    const onPaste = (e: ClipboardEvent) => {
+      const el = document.activeElement as HTMLElement | null;
+      if (el?.matches('input, textarea, select') || el?.isContentEditable || document.getElementById('portal')?.childElementCount) return;
+      paste(e);
+    };
+    window.addEventListener('paste', onPaste);
+    return () => window.removeEventListener('paste', onPaste);
   });
 
   // Esc while loading stops the load. Capture phase: it runs before the filter box, which would clear the typed text.
@@ -449,7 +584,7 @@ export default function DataTab({ tab, active }: { tab: TableTab; active: boolea
     const col = columns.findIndex((c) => c.name === r.toColumns[0]);
     const value = col >= 0 ? getValue(row, col) : null;
     if (value === null) return;
-    openTable(r.from, 'table', 'data', { filters: [ruleForValue(r.fromColumns[0], value)], ...(engine === 'postgres' ? { schema } : {}) });
+    openTable(r.from, 'table', 'data', { filters: [ruleForValue(r.fromColumns[0], value)], ...(schemas ? { schema } : {}) });
   };
 
   /** Opens the row a foreign key cell points to: a new tab filtered to it, or this tab */
@@ -459,13 +594,17 @@ export default function DataTab({ tab, active }: { tab: TableTab; active: boolea
     if (!fk || value === null) return;
     if (sameTab && pending && !(await confirmDialog(`Discard ${pending} unsaved change${pending > 1 ? 's' : ''}?`))) return;
     // Postgres: a key to another schema is named `schema.table`
-    const target = engine === 'postgres' ? splitTableKey(fk.table, schema ?? 'public', session.schemas) : null;
+    const target = schemas ? splitTableKey(fk.table, schema ?? 'public', session.schemas) : null;
     openTable(target ? target.table : fk.table, 'table', 'data', { filters: [ruleForValue(fk.column, value)], replaceTabId: sameTab ? tab.id : undefined, ...(target ? { schema: target.schema } : {}) });
   };
 
   // the grid may report rows that do not exist (e.g. -1 for the header, or past the end after a reload)
   const validSelected = validRowIndexes(selectedRows, rowCount);
   const selectedRow = validSelected[0] ?? null;
+  /** rows the Copy button takes: the selected ones, else the loaded page */
+  const copyCount = validSelected.length || loadedCount;
+  /** rows the cell menu duplicates: the whole selection when it was opened inside it */
+  const menuRows = !cellMenu ? [] : validSelected.includes(cellMenu.row) ? validSelected.filter((r) => !isDeleted(r)) : [cellMenu.row];
   const deleteLabel = (() => {
     if (validSelected.length !== 1) return `Delete ${validSelected.length} rows…`;
     const key = rowKey(validSelected[0]);
@@ -515,7 +654,7 @@ export default function DataTab({ tab, active }: { tab: TableTab; active: boolea
               onAddVirtualKey={(k) => useSchema.getState().saveKey(id, database, { table: tab.table, ...k }, schema)}
               onDeleteVirtualKey={(keyId) => useSchema.getState().deleteKey(id, database, keyId, schema)}
               onOpenTable={(t) => {
-                const target = engine === 'postgres' ? splitTableKey(t, schema ?? 'public', session.schemas) : null;
+                const target = schemas ? splitTableKey(t, schema ?? 'public', session.schemas) : null;
                 openTable(target ? target.table : t, undefined, undefined, target ? { schema: target.schema } : undefined);
               }}
               onShowInData={(names) => {
@@ -582,6 +721,7 @@ export default function DataTab({ tab, active }: { tab: TableTab; active: boolea
             editable={editable}
             engine={engine}
             onEdit={(r, c, v) => editCell(r, shownIdx[c], v)}
+            ownPaste
             onSelectRows={setSelectedRows}
             sort={sort}
             onHeaderClick={onHeaderClick}
@@ -596,13 +736,18 @@ export default function DataTab({ tab, active }: { tab: TableTab; active: boolea
           <button className="btn btn-ghost h-7 gap-1.5 px-2" onClick={addRow} disabled={!editable} title={editableTable && locked ? LOCKED_HINT : 'Add a row'} data-testid="add-row">
             <Plus size={14} /> <span className="@max-[720px]:hidden">Add row</span>
           </button>
+          <CopyRowsMenu
+            what={`${formatCount(copyCount)} ${validSelected.length ? 'selected ' : ''}${copyCount === 1 ? 'row' : 'rows'}`}
+            disabled={!copyCount}
+            text={(format) => formatRows(format, gridColumns, (validSelected.length ? validSelected : Array.from({ length: loadedCount }, (_, r) => r)).map((r) => shownIdx.map((c) => getValue(r, c))), tab.table, engine)}
+          />
           <button
             className="btn btn-ghost h-7 gap-1.5 px-2"
             onClick={() => result && exportRows(tab.table, gridColumns, Array.from({ length: loadedCount }, (_, r) => shownIdx.map((c) => getValue(r, c))), toast)}
             disabled={!loadedCount}
             title="Export this page (CSV / JSON)"
           >
-            <Download size={13} /> <span className="@max-[720px]:hidden">Export</span>
+            <Download size={13} /> <span className="@max-[900px]:hidden">Export</span>
           </button>
           {editable && validSelected.length > 0 && (
             <>
@@ -624,6 +769,12 @@ export default function DataTab({ tab, active }: { tab: TableTab; active: boolea
             </span>
           )}
           {tab.objectKind === 'view' && <span className="ml-1 whitespace-nowrap text-[11.5px] text-ink-3">View · read-only</span>}
+
+          {staleError && !error && (
+            <span className="ml-1 shrink-0 whitespace-nowrap text-[11.5px] text-danger" title={`Couldn’t refresh, these rows are older: ${staleError}`} data-testid="stale-note">
+              Old rows
+            </span>
+          )}
 
           {/* the count takes the free middle space and is cut (…) instead of drawing over the buttons */}
           <div className="flex min-w-0 flex-1 justify-center px-2">
@@ -692,6 +843,7 @@ export default function DataTab({ tab, active }: { tab: TableTab; active: boolea
       </div>
 
       {rowPanelOpen && result && (
+        <div className="contents" ref={rowPanelRef}>
         <RowPanel
           columns={columns}
           structure={structure}
@@ -714,6 +866,7 @@ export default function DataTab({ tab, active }: { tab: TableTab; active: boolea
           onSave={startSave}
           onDiscard={discard}
         />
+        </div>
       )}
 
       {cellMenu && (
@@ -738,6 +891,8 @@ export default function DataTab({ tab, active }: { tab: TableTab; active: boolea
           onOpenEditor={canOpenInEditor(columnType(cellMenu.col), engine) ? () => openEditor(cellMenu.row, cellMenu.col) : undefined}
           onSetNull={() => editCell(cellMenu.row, cellMenu.col, null)}
           onHideColumn={shownIdx.length > 1 ? () => setHidden([...hidden, columns[cellMenu.col].name]) : undefined}
+          onDuplicate={isDeleted(cellMenu.row) ? undefined : () => duplicateRows(menuRows)}
+          duplicateCount={menuRows.length}
           onDeleteRow={() => deleteRows([cellMenu.row])}
           onClose={() => setCellMenu(null)}
         />

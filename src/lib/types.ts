@@ -59,6 +59,8 @@ export interface ColumnInfo {
   defaultValue: string | null;
   primaryKey: boolean;
   autoIncrement: boolean;
+  /** computed by the database from other columns: can't be written */
+  generated?: boolean;
   comment: string | null;
 }
 

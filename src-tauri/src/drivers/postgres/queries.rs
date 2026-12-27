@@ -48,16 +48,25 @@ impl PostgresSession {
         tx.finish(res).await
     }
 
-    pub async fn select_page(&self, req: PageRequest, unlocked: bool) -> AppResult<QueryResult> {
+    /// One page of a table. Without a sort the rows come in primary key order: Postgres itself moves an updated
+    /// row to another place, so it would jump around between two loads.
+    pub async fn select_page(&self, mut req: PageRequest, unlocked: bool) -> AppResult<QueryResult> {
         let locked = self.locked(unlocked);
-        let sql = sqlgen::select_page_sql(Dialect::Postgres, &req);
         // a page only reads: READ ONLY even on an unlocked tab (a grid filter can't write)
         let tx = self.begin(req.database.as_deref(), req.schema.as_deref(), Access::ReadOnly).await?;
-        // the query asks for one row more than the page: no need to stop the server for that row
-        let res = self.run_tracked(&tx.c, &sql, req.limit as usize, false).await.map_err(|e| lock_error(e, locked));
-        let mut res = tx.finish(res).await?;
-        res.statement = Some(sql);
-        Ok(res)
+        let res = async {
+            // a typed filter may end in its own ORDER BY
+            if req.sort.is_empty() && !req.filter.as_deref().is_some_and(has_order_by) {
+                req.sort = primary_key_sort(&tx.c, &req).await?;
+            }
+            let sql = sqlgen::select_page_sql(Dialect::Postgres, &req);
+            // the query asks for one row more than the page: no need to stop the server for that row
+            let mut res = self.run_tracked(&tx.c, &sql, req.limit as usize, false).await.map_err(|e| lock_error(e, locked))?;
+            res.statement = Some(sql);
+            Ok(res)
+        }
+        .await;
+        tx.finish(res).await
     }
 
     pub async fn count(&self, req: PageRequest, unlocked: bool) -> AppResult<u64> {
@@ -441,6 +450,28 @@ fn ends_transaction(sql: &str) -> bool {
     }
 }
 
+/// `ORDER BY` anywhere in a typed filter (also inside a string or subquery: then the page just has no default order)
+fn has_order_by(filter: &str) -> bool {
+    let words: Vec<String> = filter.split_whitespace().map(str::to_lowercase).collect();
+    words.windows(2).any(|w| w[0].ends_with("order") && w[1].starts_with("by"))
+}
+
+/// The primary key columns of the request's table, in key order; empty for a view or a table without one.
+async fn primary_key_sort(c: &Client, req: &PageRequest) -> AppResult<Vec<SortSpec>> {
+    let rows = c
+        .query(
+            "SELECT a.attname::text
+             FROM pg_index i
+             CROSS JOIN LATERAL unnest(i.indkey::int2[]) WITH ORDINALITY AS k(attnum, n)
+             JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = k.attnum
+             WHERE i.indrelid = to_regclass($1) AND i.indisprimary AND k.n <= i.indnkeyatts
+             ORDER BY k.n",
+            &[&sqlgen::page_target(Dialect::Postgres, req)],
+        )
+        .await?;
+    Ok(rows.iter().map(|r| SortSpec { column: r.get(0), descending: false }).collect())
+}
+
 #[cfg(test)]
 mod tests {
     //! Run with a Postgres server: ROWLINE_TEST_POSTGRES="host:port:user:password:database"
@@ -508,6 +539,37 @@ mod tests {
         // a schema other than public
         let inv = s.select_page(page(Some("billing"), "invoices"), false).await.unwrap();
         assert_eq!(inv.rows.len(), 20);
+    }
+
+    #[tokio::test]
+    async fn a_page_without_a_sort_is_in_primary_key_order() {
+        let Some(s) = session(false).await else { return };
+        let (t, v, nopk) = ("rowline_pg_Order t", "rowline_pg_order_v", "rowline_pg_order_nopk");
+        s.execute(None, None, &format!(
+            "DROP VIEW IF EXISTS {v}; DROP TABLE IF EXISTS \"{t}\", {nopk};
+             CREATE TABLE \"{t}\" (note text, b int, \"A\" int, PRIMARY KEY (\"A\", b) INCLUDE (note));
+             INSERT INTO \"{t}\" VALUES ('x', 1, 2), ('x', 2, 1), ('x', 1, 1);
+             UPDATE \"{t}\" SET note = 'changed' WHERE \"A\" = 1 AND b = 1;
+             CREATE VIEW {v} AS SELECT * FROM \"{t}\"; CREATE TABLE {nopk} (id int); INSERT INTO {nopk} VALUES (2), (1)"
+        ), 10, false).await.unwrap();
+        // the order of the key, not of the columns; also with the schema left out and with a filter
+        for schema in [Some("public"), None] {
+            let res = s.select_page(page(schema, t), false).await.unwrap();
+            assert_eq!(res.rows, vec![vec![json!("changed"), json!(1), json!(1)], vec![json!("x"), json!(2), json!(1)], vec![json!("x"), json!(1), json!(2)]]);
+        }
+        let filtered = s.select_page(PageRequest { filter: Some("b = 1".into()), ..page(None, t) }, false).await.unwrap();
+        assert_eq!(filtered.rows[0][0], json!("changed"));
+        // a chosen sort is used as it is
+        let sorted = s.select_page(PageRequest { sort: vec![SortSpec { column: "A".into(), descending: true }], ..page(None, t) }, false).await.unwrap();
+        assert!(sorted.statement.unwrap().contains("ORDER BY \"A\" DESC LIMIT"));
+        let own = s.select_page(PageRequest { filter: Some("b > 0 Order\n by note DESC, b".into()), ..page(None, t) }, false).await.unwrap();
+        assert_eq!(own.rows[0][0], json!("x"));
+        // no primary key: no sort
+        for name in [v, nopk] {
+            let res = s.select_page(page(None, name), false).await.unwrap();
+            assert!(!res.statement.unwrap().contains("ORDER BY"), "{name}");
+        }
+        s.execute(None, None, &format!("DROP VIEW {v}; DROP TABLE \"{t}\", {nopk}"), 10, false).await.unwrap();
     }
 
     #[tokio::test]

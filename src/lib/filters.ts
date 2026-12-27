@@ -1,4 +1,5 @@
 import { quoteIdent } from './engine';
+import { ENGINES } from './engineConfig';
 import { isSqlExpr, type Cell, type Engine } from './types';
 
 /** Column filters of a table tab ("chips"), turned into the WHERE clause the backend runs. */
@@ -52,7 +53,7 @@ export { quoteIdent };
 
 /** A string literal; MySQL also treats backslash as an escape character in strings (Postgres and SQLite don't). */
 export function stringLiteral(engine: Engine, s: string): string {
-  const body = engine === 'mysql' ? s.replace(/\\/g, '\\\\').replace(/'/g, "''") : s.replace(/'/g, "''");
+  const body = (ENGINES[engine].sql.backslashEscapes ? s.replace(/\\/g, '\\\\') : s).replace(/'/g, "''");
   return `'${body}'`;
 }
 
@@ -60,7 +61,7 @@ export function stringLiteral(engine: Engine, s: string): string {
 export function cellLiteral(engine: Engine, v: Cell): string {
   if (v === null) return 'NULL';
   if (typeof v === 'number') return String(v);
-  if (typeof v === 'boolean') return engine === 'postgres' ? (v ? 'TRUE' : 'FALSE') : v ? '1' : '0';
+  if (typeof v === 'boolean') return ENGINES[engine].sql.booleans[v ? 'true' : 'false'];
   if (isSqlExpr(v)) return v.$expr;
   return stringLiteral(engine, v);
 }
@@ -79,7 +80,7 @@ function isPgTextType(type: string | undefined): boolean {
 function valueLiteral(engine: Engine, value: string, columnType: string | undefined): string {
   const v = value.trim();
   // Postgres has no boolean = integer: a quoted '1' / 'true' works for a boolean column
-  if (engine === 'postgres' && columnType && /bool/i.test(columnType)) return stringLiteral(engine, value);
+  if (ENGINES[engine].sql.strictTypes && columnType && /bool/i.test(columnType)) return stringLiteral(engine, value);
   if (columnType && NUMERIC_TYPE.test(columnType) && NUMBER.test(v)) return v;
   return stringLiteral(engine, value);
 }
@@ -97,9 +98,8 @@ export function ruleCondition(rule: FilterRule, engine: Engine, columnTypes: Rec
   const type = columnTypes[rule.column];
   // Postgres: text matching needs a text column (`::text` for numbers, dates, uuid…), and "contains" & co. ignore case
   // like MySQL's default collation does (ILIKE)
-  const pg = engine === 'postgres';
-  const textCol = pg && !isPgTextType(type) ? `${col}::text` : col;
-  const like = pg ? 'ILIKE' : 'LIKE';
+  const { strictTypes, like } = ENGINES[engine].sql;
+  const textCol = strictTypes && !isPgTextType(type) ? `${col}::text` : col;
   const lit = (v: string) => valueLiteral(engine, v, type);
   const list = (v: string) =>
     v

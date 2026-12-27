@@ -8,6 +8,7 @@ import { cx, formatCount } from '../lib/ui';
 import { useDismiss } from '../lib/useDismiss';
 import { useApp } from '../store/app';
 import { CenteredState } from './DataTab';
+import { useCopy } from './CopyButton';
 import DataGrid from './DataGrid';
 
 /** One run of the editor: what ran and everything it returned. Kept in memory while the tab is open. */
@@ -53,7 +54,7 @@ export default function ResultPanel({
   const toast = useApp((s) => s.toast);
   const [view, setView] = useState<View>('grid');
   const [menu, setMenu] = useState<'runs' | 'copy' | 'export' | null>(null);
-  const [copied, setCopied] = useState<string | null>(null);
+  const { copied, copy: copyText } = useCopy();
   const menuRef = useRef<HTMLDivElement>(null);
   const closeMenu = useCallback(() => setMenu(null), []);
   useDismiss(menuRef, closeMenu, !!menu);
@@ -71,15 +72,9 @@ export default function ResultPanel({
     return view === 'json' ? formatRows('json', result.columns, result.rows, table, engine) : formatRows('text', result.columns, result.rows, table, engine);
   }, [result, hasRows, view, table, engine]);
 
-  const copy = async (label: string, value: string) => {
+  const copy = (value: string) => {
     setMenu(null);
-    try {
-      await navigator.clipboard.writeText(value);
-      setCopied(label);
-      setTimeout(() => setCopied(null), 1500);
-    } catch {
-      toast('Could not copy to the clipboard.', 'error');
-    }
+    copyText(value);
   };
 
   const item = 'flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-surface-3';
@@ -187,12 +182,12 @@ export default function ResultPanel({
               </button>
               {menu === 'copy' && (
                 <div className="fade-in absolute right-0 top-8 z-30 w-56 rounded-lg border border-line-strong bg-surface-2 p-1 text-[12.5px] shadow-[var(--shadow)]">
-                  <button className={item} onClick={() => copy('Claude', forClaude(result.statement ?? run.sql, result.columns, result.rows))} data-testid="copy-for-claude">
+                  <button className={item} onClick={() => copy(forClaude(result.statement ?? run.sql, result.columns, result.rows))} data-testid="copy-for-claude">
                     <Sparkles size={13} className="text-accent" /> Copy for Claude
                   </button>
                   <div className="my-1 h-px bg-line" />
                   {EXPORT_FORMATS.map((f) => (
-                    <button key={f.format} className={item} onClick={() => copy(f.label, formatRows(f.format, result.columns, result.rows, table, engine))}>
+                    <button key={f.format} className={item} onClick={() => copy(formatRows(f.format, result.columns, result.rows, table, engine))}>
                       {f.label}
                     </button>
                   ))}

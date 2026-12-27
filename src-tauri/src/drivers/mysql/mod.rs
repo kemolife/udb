@@ -13,7 +13,7 @@ mod queries;
 mod schema;
 mod values;
 #[cfg(test)]
-mod test_support;
+pub(crate) mod test_support;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// A connection unused this long (wall-clock, sleep included) is pinged before use
