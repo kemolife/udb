@@ -44,7 +44,9 @@ async fn columns(c: &Client, filter: &str, param: &(dyn tokio_postgres::types::T
                 pg_get_expr(d.adbin, d.adrelid),
                 COALESCE(a.attnum = ANY(i.indkey::int2[]), false),
                 a.attidentity <> '' OR COALESCE(pg_get_expr(d.adbin, d.adrelid) LIKE 'nextval(%', false),
-                col_description(a.attrelid, a.attnum)
+                col_description(a.attrelid, a.attnum),
+                -- through JSON: servers before 12 have no such column
+                COALESCE(to_jsonb(a) ->> 'attgenerated', '') <> ''
          FROM pg_attribute a
          JOIN pg_class c ON c.oid = a.attrelid
          LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
@@ -65,6 +67,7 @@ async fn columns(c: &Client, filter: &str, param: &(dyn tokio_postgres::types::T
                     default_value: r.get(4),
                     primary_key: r.get(5),
                     auto_increment: r.get(6),
+                    generated: r.get(8),
                     comment: r.get::<_, Option<String>>(7).filter(|c| !c.is_empty()),
                 },
             )
@@ -390,6 +393,16 @@ mod tests {
         // a schema that doesn't exist (or is empty) lists nothing, cleanly
         assert!(s.objects(None, Some("rowline_no_such_schema")).await.unwrap().is_empty());
         assert!(s.schema_graph(None, Some("rowline_no_such_schema")).await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn generated_columns_are_marked() {
+        let Some(s) = session(false).await else { return };
+        let t = "rowline_pg_generated";
+        s.execute(None, None, &format!("DROP TABLE IF EXISTS {t}; CREATE TABLE {t} (a int DEFAULT 1, g int GENERATED ALWAYS AS (a + 1) STORED)"), 1, false).await.unwrap();
+        let flags: Vec<bool> = s.structure(None, Some("public"), t).await.unwrap().columns.iter().map(|c| c.generated).collect();
+        s.execute(None, None, &format!("DROP TABLE {t}"), 1, false).await.unwrap();
+        assert_eq!(flags, [false, true]);
     }
 
     #[tokio::test]

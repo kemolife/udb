@@ -24,10 +24,14 @@ interface Props {
   onDeleteRow: () => void;
   /** hide this column in the grid (undefined: it is the last one shown) */
   onHideColumn?: () => void;
+  /** adds a copy of the row (or of all selected rows) */
+  onDuplicate?: () => void;
+  /** rows "Duplicate" copies */
+  duplicateCount?: number;
   onClose: () => void;
 }
 
-export default function CellMenu({ x, y, column, value, row, editable, foreignKey, onFilter, onOpenRelated, referencing = [], onOpenEditor, onSetNull, onDeleteRow, onHideColumn, onClose }: Props) {
+export default function CellMenu({ x, y, column, value, row, editable, foreignKey, onFilter, onOpenRelated, referencing = [], onOpenEditor, onSetNull, onDeleteRow, onHideColumn, onDuplicate, duplicateCount = 1, onClose }: Props) {
   const ref = useRef<HTMLDivElement>(null);
   useDismiss(ref, onClose);
   const related = foreignKey && value !== null;
@@ -51,6 +55,7 @@ export default function CellMenu({ x, y, column, value, row, editable, foreignKe
     null,
     [`Hide column ${column}`, () => onHideColumn?.(), !onHideColumn],
     null,
+    [duplicateCount > 1 ? `Duplicate ${duplicateCount} rows` : 'Duplicate row', () => onDuplicate?.(), !editable || !onDuplicate],
     ['Set NULL', onSetNull, !editable || value === null],
     ['Delete row', onDeleteRow, !editable],
   ];

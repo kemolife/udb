@@ -116,6 +116,9 @@ The Claude panel needs [Claude Code](https://claude.com/claude-code) installed a
 - Data | Structure in the same tab: columns, indexes, foreign keys, DDL.
 - Copy: the selected rows (or the loaded page) as CSV, TSV, JSON, Markdown, SQL INSERT or a text table, from the bottom bar;
   one field or the whole row as JSON, from the row details.
+- Duplicate rows: right-click → *Duplicate row* (or `⌘D`). The primary key stays empty; binary values are not copied.
+- Paste (`⌘V`) cells or rows from the grid or a spreadsheet, starting at the selected cell; rows that don't fit are added as new ones.
+  A primary key that another row on the page already has is left out. Nothing is written until you review and save.
 - Export CSV / JSON.
 
 ### SQL
@@ -236,6 +239,7 @@ and its login — no API key.
 | `⌘S` | Review and apply changes (data) · save query (SQL) |
 | `⌘I` | Beautify SQL |
 | `⌘⌫` | Mark selected rows for deletion |
+| `⌘D` | Duplicate selected rows |
 | `⌘⇧S` | Save query as copy |
 | `⌘Z` / `⌘⇧Z` | Undo / redo edits |
 | `⌘R` | Refresh data |

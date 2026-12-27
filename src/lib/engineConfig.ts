@@ -50,6 +50,8 @@ export interface EngineConfig {
     checksJson: boolean;
     /** columns whose digits must be sent as a number, not as text; null: none */
     sendAsNumber: RegExp | null;
+    /** any column can hold a binary value whatever its type, shown like this; null: only the `binary` types do */
+    blobText: RegExp | null;
   };
 }
 
@@ -85,6 +87,7 @@ export const ENGINES: Record<Engine, EngineConfig> = {
       checksJson: true,
       // text sent to a BIT column is read as bytes: '1' is 0x31, too long for BIT(1)
       sendAsNumber: /^\s*bit\b/i,
+      blobText: null,
     },
   },
   postgres: {
@@ -113,6 +116,7 @@ export const ENGINES: Record<Engine, EngineConfig> = {
       json: /^\s*jsonb?\s*$/i,
       checksJson: true,
       sendAsNumber: null,
+      blobText: null,
     },
   },
   sqlite: {
@@ -144,6 +148,7 @@ export const ENGINES: Record<Engine, EngineConfig> = {
       json: /^\s*jsonb?\b/i,
       checksJson: false,
       sendAsNumber: null,
+      blobText: /^0x[0-9A-F]*…?$/,
     },
   },
 };
