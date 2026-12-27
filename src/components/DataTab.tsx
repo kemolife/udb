@@ -19,7 +19,7 @@ import {
 } from '../lib/changes';
 import { columnMeta } from '../lib/columns';
 import { canOpenInEditor } from '../lib/fieldValues';
-import { exportRows } from '../lib/export';
+import { exportRows, formatRows } from '../lib/export';
 import { compileFilter, ruleForValue, type FilterRule } from '../lib/filters';
 import { isServer, prodLocked, splitTableKey } from '../lib/engine';
 import { ENGINES } from '../lib/engineConfig';
@@ -37,6 +37,7 @@ import RowPanel from './RowPanel';
 import StructureView from './StructureView';
 import ValueEditor from './ValueEditor';
 import CellMenu from './CellMenu';
+import { CopyRowsMenu } from './CopyButton';
 import ColumnsMenu, { HeaderMenu, type ColumnChoice } from './ColumnsMenu';
 import { loadHidden, saveHidden, visibleIndexes } from '../lib/hiddenColumns';
 import FilterBar, { type FilterBarHandle, type FilterMode } from './FilterBar';
@@ -543,6 +544,8 @@ export default function DataTab({ tab, active }: { tab: TableTab; active: boolea
   // the grid may report rows that do not exist (e.g. -1 for the header, or past the end after a reload)
   const validSelected = validRowIndexes(selectedRows, rowCount);
   const selectedRow = validSelected[0] ?? null;
+  /** rows the Copy button takes: the selected ones, else the loaded page */
+  const copyCount = validSelected.length || loadedCount;
   const deleteLabel = (() => {
     if (validSelected.length !== 1) return `Delete ${validSelected.length} rows…`;
     const key = rowKey(validSelected[0]);
@@ -673,13 +676,18 @@ export default function DataTab({ tab, active }: { tab: TableTab; active: boolea
           <button className="btn btn-ghost h-7 gap-1.5 px-2" onClick={addRow} disabled={!editable} title={editableTable && locked ? LOCKED_HINT : 'Add a row'} data-testid="add-row">
             <Plus size={14} /> <span className="@max-[720px]:hidden">Add row</span>
           </button>
+          <CopyRowsMenu
+            what={`${formatCount(copyCount)} ${validSelected.length ? 'selected ' : ''}${copyCount === 1 ? 'row' : 'rows'}`}
+            disabled={!copyCount}
+            text={(format) => formatRows(format, gridColumns, (validSelected.length ? validSelected : Array.from({ length: loadedCount }, (_, r) => r)).map((r) => shownIdx.map((c) => getValue(r, c))), tab.table, engine)}
+          />
           <button
             className="btn btn-ghost h-7 gap-1.5 px-2"
             onClick={() => result && exportRows(tab.table, gridColumns, Array.from({ length: loadedCount }, (_, r) => shownIdx.map((c) => getValue(r, c))), toast)}
             disabled={!loadedCount}
             title="Export this page (CSV / JSON)"
           >
-            <Download size={13} /> <span className="@max-[720px]:hidden">Export</span>
+            <Download size={13} /> <span className="@max-[900px]:hidden">Export</span>
           </button>
           {editable && validSelected.length > 0 && (
             <>

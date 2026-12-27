@@ -114,6 +114,8 @@ The Claude panel needs [Claude Code](https://claude.com/claude-code) installed a
   in the middle so the end stays readable.
 - Right-click a cell: copy value, copy row as JSON, filter by value (= / ≠ / IS NULL), set NULL, delete row.
 - Data | Structure in the same tab: columns, indexes, foreign keys, DDL.
+- Copy: the selected rows (or the loaded page) as CSV, TSV, JSON, Markdown, SQL INSERT or a text table, from the bottom bar;
+  one field or the whole row as JSON, from the row details.
 - Export CSV / JSON.
 
 ### SQL

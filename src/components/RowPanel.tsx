@@ -8,7 +8,8 @@ import { canOpenInEditor, prettyJson, specialCell, specialOf, specialValues, val
 import { useDismiss } from '../lib/useDismiss';
 import { useApp } from '../store/app';
 import { isSqlExpr, type Cell, type Engine, type ResultColumn, type TableStructure } from '../lib/types';
-import { cx } from '../lib/ui';
+import { cx, formatCell } from '../lib/ui';
+import CopyButton from './CopyButton';
 import type { RowState } from './DataGrid';
 import EnumMenu from './EnumMenu';
 
@@ -55,6 +56,14 @@ export default function RowPanel({ columns, structure, row, selectedCount, getVa
           )}
           {selectedCount > 1 && <span className="text-[11.5px] text-ink-3">first of {selectedCount}</span>}
           <span className="ml-auto shrink-0 text-[11.5px] text-ink-3">{columns.length} fields</span>
+          {row != null && (
+            <CopyButton
+              className="self-center"
+              label="Copy row as JSON"
+              text={() => JSON.stringify(Object.fromEntries(columns.map((c, i) => [c.name, getValue(row, i)])), null, 2)}
+              testId="copy-row"
+            />
+          )}
         </div>
         <div className="relative">
           <Search size={12} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-ink-3" />
@@ -228,6 +237,7 @@ function Field({ name, info, foreignKey, edited, engine, isNewRow, value, readOn
             }}
           />
         )}
+        {value !== null && <CopyButton className="mt-0.5 opacity-0 group-hover:opacity-100 focus:opacity-100" label={`Copy ${name}`} text={() => formatCell(value)} testId="field-copy" />}
         {canExpand && (
           <button
             className="icon-btn mt-0.5 h-6 w-6 shrink-0 opacity-0 group-hover:opacity-100 focus:opacity-100"
