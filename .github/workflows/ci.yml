@@ -87,7 +87,6 @@ jobs:
       - name: Build fel
         if: steps.fel.outputs.cache-hit != 'true'
         run: cargo install --locked --git https://github.com/kemolife/FEL-language --rev "$FEL_REV" --no-default-features --root ~/fel fel-cli
-      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends zsh
       - name: The rules are complete and the compiled files match them
         run: FEL=~/fel/bin/fel ./scripts/features.sh --check
       - name: Show what the rules decide differently
