@@ -42,16 +42,16 @@ pub struct ProtectionInput {
 
 impl ProtectionInput {
     pub fn protection(&self) -> Protection {
-        // postgres_production: PostgreSQL itself can keep a production tab read-only.
-        if self.engine == Engine::Postgres && self.environment == Environment::Prod {
-            return Protection::WriteLock;
+        // several rules may apply, and the first one decides
+        #[allow(unreachable_patterns)]
+        match (self.engine, self.environment) {
+            // postgres_production: PostgreSQL itself can keep a production tab read-only.
+            (Engine::Postgres, Environment::Prod) => Protection::WriteLock,
+            // other_engines: Only PostgreSQL has the lock.
+            (Engine::Mysql | Engine::Sqlite, _) => Protection::None,
+            // outside_production: Data outside production may change freely.
+            (_, Environment::Local | Environment::Dev | Environment::Staging) => Protection::None,
         }
-        // other_engines: Only PostgreSQL has the lock.
-        if self.engine != Engine::Postgres {
-            return Protection::None;
-        }
-        // outside_production: Data outside production may change freely.
-        Protection::None
     }
 }
 
@@ -65,16 +65,14 @@ pub struct WritesInput {
 impl WritesInput {
     pub fn writes(&self) -> Writes {
         let protection = ProtectionInput { engine: self.engine, environment: self.environment }.protection();
-        // tab_locked: A production tab is read-only until the user unlocks it.
-        if protection == Protection::WriteLock && self.tab == Tab::Locked {
-            return Writes::Refused;
+        match (self.tab, protection) {
+            // tab_locked: A production tab is read-only until the user unlocks it.
+            (Tab::Locked, Protection::WriteLock) => Writes::Refused,
+            // tab_unlocked: The user unlocked writes in this tab. Other tabs stay read-only.
+            (Tab::Unlocked, Protection::WriteLock) => Writes::Allowed,
+            // no_lock: There is no lock on this connection.
+            (_, Protection::None) => Writes::Allowed,
         }
-        // tab_unlocked: The user unlocked writes in this tab. Other tabs stay read-only.
-        if protection == Protection::WriteLock && self.tab == Tab::Unlocked {
-            return Writes::Allowed;
-        }
-        // no_lock: There is no lock on this connection.
-        Writes::Allowed
     }
 }
 
@@ -89,19 +87,17 @@ pub struct QuestionInput {
 impl QuestionInput {
     pub fn question(&self) -> Question {
         let writes = WritesInput { engine: self.engine, environment: self.environment, tab: self.tab }.writes();
-        // nothing_can_change: The server refuses the change, so there is nothing to confirm.
-        if writes == Writes::Refused {
-            return Question::None;
+        // several rules may apply, and the first one decides
+        #[allow(unreachable_patterns)]
+        match (self.environment, self.script, writes) {
+            // nothing_can_change: The server refuses the change, so there is nothing to confirm.
+            (_, _, Writes::Refused) => Question::None,
+            // only_reads: Reading does not change production.
+            (_, Script::ReadsOnly, _) => Question::None,
+            // not_production: Only production asks before a change.
+            (Environment::Local | Environment::Dev | Environment::Staging, _, _) => Question::None,
+            // change_on_production: On production the user confirms every run that changes data or schema.
+            (Environment::Prod, Script::ChangesData, Writes::Allowed) => Question::Production,
         }
-        // only_reads: Reading does not change production.
-        if self.script == Script::ReadsOnly {
-            return Question::None;
-        }
-        // not_production: Only production asks before a change.
-        if self.environment == Environment::Local || self.environment == Environment::Dev || self.environment == Environment::Staging {
-            return Question::None;
-        }
-        // change_on_production: On production the user confirms every run that changes data or schema.
-        Question::Production
     }
 }

@@ -1,5 +1,6 @@
 use crate::error::{AppError, AppResult};
-use crate::features::{app, binary_takes_text, cell_edit};
+use crate::drivers::binary_takes_text;
+use crate::features::{app, cell_edit};
 use crate::model::*;
 use crate::sqlgen::{self, Dialect};
 use rusqlite::types::ValueRef;
@@ -351,16 +352,13 @@ impl SqliteSession {
 
 /// A blob is shown as a cut `0x…` preview: writing that text back would replace its content.
 fn refuse_blobs(c: &Connection, table: &str, changes: &ChangeSet) -> AppResult<()> {
-    if binary_takes_text(app::Engine::Sqlite, cell_edit::Row::Existing) {
-        return Ok(());
-    }
     for upd in &changes.updates {
         let Some((cols, st)) = sqlgen::sqlite_blob_check(table, upd)? else { continue };
         let mut stmt = c.prepare(&st.sql)?;
         let mut rows = stmt.query(rusqlite::params_from_iter(st.params.iter().map(json_to_sqlite)))?;
         while let Some(r) = rows.next()? {
             for (i, col) in cols.iter().enumerate() {
-                if r.get::<_, bool>(i)? {
+                if r.get::<_, bool>(i)? && !binary_takes_text(app::Engine::Sqlite, cell_edit::Row::Existing) {
                     return Err(AppError::msg(format!("Column \"{col}\" holds a BLOB in this row: binary values can't be edited in the grid.")));
                 }
             }

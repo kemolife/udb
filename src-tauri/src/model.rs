@@ -1,4 +1,4 @@
-use crate::features::ai_access;
+use crate::features::{ai_access, app};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
@@ -18,6 +18,18 @@ pub enum Environment {
     Dev,
     Staging,
     Prod,
+}
+
+/// For the rules. The compiled types cannot be saved to a file, so the app keeps its own.
+impl From<Environment> for app::Environment {
+    fn from(e: Environment) -> Self {
+        match e {
+            Environment::Local => Self::Local,
+            Environment::Dev => Self::Dev,
+            Environment::Staging => Self::Staging,
+            Environment::Prod => Self::Prod,
+        }
+    }
 }
 
 /// MySQL transport security
@@ -97,11 +109,10 @@ impl ConnectionConfig {
         ai_access::ConnectionInput { environment, setting }.connection() == ai_access::Connection::Visible
     }
 
-    /// What happens with a query of Claude or `udb`. `one_read`: `readonly::check` accepts it.
+    /// What happens with a query of Claude or `udb`.
     /// Rules: features/ai_access.feature.fel
-    pub fn ai_rows(&self, caller: ai_access::Caller, one_read: bool) -> ai_access::Rows {
+    pub fn ai_rows(&self, caller: ai_access::Caller, statement: ai_access::Statement) -> ai_access::Rows {
         let (environment, setting) = self.ai_facts();
-        let statement = if one_read { ai_access::Statement::OneRead } else { ai_access::Statement::Other };
         ai_access::RowsInput { caller, environment, setting, statement }.rows()
     }
 

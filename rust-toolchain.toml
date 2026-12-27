@@ -1,0 +1,5 @@
+# The same Rust and Clippy on every computer and in CI
+[toolchain]
+channel = "1.97.1"
+profile = "minimal"
+components = ["clippy", "rustfmt"]

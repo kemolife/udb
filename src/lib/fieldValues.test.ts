@@ -139,6 +139,13 @@ describe('rules of features/cell_edit.feature.fel', () => {
     expect(canType('BLOB', 'sqlite', false)).toBe(true);
   });
 
+  it('values that are not binary can be typed, whatever their type', () => {
+    for (const [type, engine] of [['uuid', 'postgres'], ['integer[]', 'postgres'], ['jsonb', 'postgres'], ['json', 'mysql'], ['JSON', 'sqlite']] as const) {
+      for (const isNewRow of [false, true]) expect(canType(type, engine, isNewRow), type).toBe(true);
+    }
+    expect(kinds(valueOptions(field('integer[]'), 'postgres', false, '{1,2}'))).toEqual(['null', 'default', 'file']);
+  });
+
   it('EMPTY is offered only where an empty text is a valid value', () => {
     for (const [type, engine] of [['json', 'mysql'], ['jsonb', 'postgres'], ['uuid', 'postgres'], ['text[]', 'postgres']] as const) {
       expect(kinds(valueOptions(field(type), engine, false, 'x'))).toEqual(['null', 'default', 'file']);

@@ -117,3 +117,6 @@ never "production rows are open before the user chooses so"
 
 never "a connection that Claude cannot see answers a query"
   when connection is hidden and rows is run or ask_first
+
+never "`udb` waits for an approval, because a terminal has no place to ask"
+  when caller is udb and rows is ask_first

@@ -24,6 +24,7 @@ What Claude and the `udb` command may do with a connection.
 | the Claude panel reads production without a question | caller is chat and environment is prod and rows is run |
 | production rows are open before the user chooses so | environment is prod and setting is not_set and rows is run or ask_first |
 | a connection that Claude cannot see answers a query | connection is hidden and rows is run or ask_first |
+| `udb` waits for an approval, because a terminal has no place to ask | caller is udb and rows is ask_first |
 
 ## Access
 

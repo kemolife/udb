@@ -8,7 +8,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { format as formatSql } from 'sql-formatter';
 import { api, confirmDialog, pickSavePath } from '../lib/api';
 import { codeMirrorDialect } from '../lib/cmDialect';
-import { asksBeforeRun, hasWriteLock, isServer, prodLocked, sqlDialectName } from '../lib/engine';
+import { asksBeforeRun, isServer, prodLocked, sqlDialectName } from '../lib/engine';
 import { ENGINES } from '../lib/engineConfig';
 import { setStatements, statementGutter, statementsField, toEditorStatements } from '../lib/statementGutter';
 import { lintStatement, searchPathTables, updatesAllRows } from '../lib/sqlAssist';
@@ -115,7 +115,7 @@ export default function QueryTabView({ tab, active }: { tab: QueryTab; active: b
       try {
         const res = await api.executeSql(id, database, text, maxRows || NO_LIMIT, tab.id, {
           ...(ENGINES[engine].schemas ? { schema: pgSchema } : {}),
-          ...(hasWriteLock(engine) ? { unlocked } : {}),
+          ...(prodLocked(session.config) ? { unlocked } : {}),
         });
         entry = {
           id: ++runSeq,

@@ -53,24 +53,18 @@ pub struct AccessInput {
 
 impl AccessInput {
     pub fn access(&self) -> Access {
-        // chosen_data: The user chose schema and data for this connection.
-        if self.setting == Setting::Data {
-            return Access::Data;
+        match (self.environment, self.setting) {
+            // chosen_data: The user chose schema and data for this connection.
+            (_, Setting::Data) => Access::Data,
+            // chosen_schema: The user chose schema only for this connection.
+            (_, Setting::Schema) => Access::Schema,
+            // chosen_off: The user closed this connection for Claude.
+            (_, Setting::Off) => Access::Off,
+            // production_default: Production rows stay closed until the user opens them.
+            (Environment::Prod, Setting::NotSet) => Access::Schema,
+            // other_default: Outside production Claude can read rows without any setup.
+            (Environment::Local | Environment::Dev | Environment::Staging, Setting::NotSet) => Access::Data,
         }
-        // chosen_schema: The user chose schema only for this connection.
-        if self.setting == Setting::Schema {
-            return Access::Schema;
-        }
-        // chosen_off: The user closed this connection for Claude.
-        if self.setting == Setting::Off {
-            return Access::Off;
-        }
-        // production_default: Production rows stay closed until the user opens them.
-        if self.setting == Setting::NotSet && self.environment == Environment::Prod {
-            return Access::Schema;
-        }
-        // other_default: Outside production Claude can read rows without any setup.
-        Access::Data
     }
 }
 
@@ -83,12 +77,12 @@ pub struct ConnectionInput {
 impl ConnectionInput {
     pub fn connection(&self) -> Connection {
         let access = AccessInput { environment: self.environment, setting: self.setting }.access();
-        // closed: Claude does not learn that a closed connection exists.
-        if access == Access::Off {
-            return Connection::Hidden;
+        match access {
+            // closed: Claude does not learn that a closed connection exists.
+            Access::Off => Connection::Hidden,
+            // open: Tables and columns can be read with schema only as well.
+            Access::Data | Access::Schema => Connection::Visible,
         }
-        // open: Tables and columns can be read with schema only as well.
-        Connection::Visible
     }
 }
 
@@ -103,23 +97,17 @@ pub struct RowsInput {
 impl RowsInput {
     pub fn rows(&self) -> Rows {
         let access = AccessInput { environment: self.environment, setting: self.setting }.access();
-        // rows_closed: Reading rows needs access to data.
-        if access != Access::Data {
-            return Rows::RefuseAccess;
+        match (self.caller, self.environment, self.statement, access) {
+            // rows_closed: Reading rows needs access to data.
+            (_, _, _, Access::Schema | Access::Off) => Rows::RefuseAccess,
+            // not_a_read: Claude and `udb` can only read. A write is refused before the user is asked.
+            (_, _, Statement::Other, Access::Data) => Rows::RefuseStatement,
+            // chat_on_production: On production the user approves every query of the Claude panel.
+            (Caller::Chat, Environment::Prod, Statement::OneRead, Access::Data) => Rows::AskFirst,
+            // udb_on_production: An agent in a terminal checks data on its own. The user allowed it by opening the rows.
+            (Caller::Udb, Environment::Prod, Statement::OneRead, Access::Data) => Rows::Run,
+            // outside_production: One read outside production needs no approval.
+            (_, Environment::Local | Environment::Dev | Environment::Staging, Statement::OneRead, Access::Data) => Rows::Run,
         }
-        // not_a_read: Claude and `udb` can only read. A write is refused before the user is asked.
-        if access == Access::Data && self.statement == Statement::Other {
-            return Rows::RefuseStatement;
-        }
-        // chat_on_production: On production the user approves every query of the Claude panel.
-        if access == Access::Data && self.statement == Statement::OneRead && self.caller == Caller::Chat && self.environment == Environment::Prod {
-            return Rows::AskFirst;
-        }
-        // udb_on_production: An agent in a terminal checks data on its own. The user allowed it by opening the rows.
-        if access == Access::Data && self.statement == Statement::OneRead && self.caller == Caller::Udb && self.environment == Environment::Prod {
-            return Rows::Run;
-        }
-        // outside_production: One read outside production needs no approval.
-        Rows::Run
     }
 }

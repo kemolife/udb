@@ -3,7 +3,8 @@
 use super::values::*;
 use super::{Access, Pooled, PostgresSession, SERVER_FILE_ROLES, SUPERUSER_MESSAGE, UNLOCK_MESSAGE, server_role_message};
 use crate::error::{AppError, AppResult};
-use crate::features::{app, binary_takes_text, cell_edit};
+use crate::drivers::binary_takes_text;
+use crate::features::{app, cell_edit};
 use crate::model::*;
 use crate::sqlgen::{self, Dialect};
 use chrono::{DateTime, Utc};
