@@ -27,7 +27,6 @@ const structure: TableStructure = { name: 't', kind: 'table', columns: [column('
 const tab: TableTab = { id: 'tab', kind: 'table', table: 't', objectKind: 'table', view: 'data', database: 'db' };
 let rows: Cell[][];
 let root: Root;
-let now: number;
 let truncated = false;
 const page = () => ({ columns: [{ name: 'id', typeName: 'INT' }, { name: 'notes', typeName: 'TEXT' }], rows, truncated }) as unknown as QueryResult;
 const q = (id: string) => document.querySelector<HTMLElement>(`[data-testid="${id}"]`);
@@ -42,15 +41,12 @@ const start = async (environment: string) => {
   useApp.setState({ focusRefresh: {}, rowPanelOpen: true, workspaces: { c: { session, tabs: [tab], activeTabId: 'tab', dirtyTabs: {} } } } as never);
   await render(true);
   rows = fresh;
-  now += 11_000;
 };
 
 beforeEach(() => {
   rows = old;
   moved = null;
   truncated = false;
-  now = 1_000_000;
-  vi.spyOn(Date, 'now').mockImplementation(() => now);
   vi.spyOn(api, 'tableStructure').mockResolvedValue(structure);
   vi.spyOn(api, 'countRows').mockResolvedValue(2);
   vi.spyOn(api, 'selectPage').mockImplementation(async () => page());
@@ -83,11 +79,15 @@ it('coming back to the tab refreshes it; a hidden tab ignores the window focus',
   expect(shown()).toEqual(fresh);
 });
 
-it('fresh rows are not loaded again', async () => {
+it('a focus while a refresh still runs does not start another', async () => {
   await start('dev');
-  now -= 5_000;
+  let finish!: (r: QueryResult) => void;
+  vi.mocked(api.selectPage).mockImplementationOnce(() => new Promise((r) => (finish = r)));
   await focus();
-  expect(api.selectPage).toHaveBeenCalledTimes(1);
+  await focus();
+  expect(api.selectPage).toHaveBeenCalledTimes(2);
+  await act(async () => finish(page()));
+  expect(shown()).toEqual(fresh);
 });
 
 it('unsaved changes and an open cell editor stop it', async () => {
@@ -118,7 +118,6 @@ it('a failure keeps the rows and says so until the next good load', async () => 
   await focus();
   expect(shown()).toEqual(old);
   expect(q('stale-note')!.title).toContain('gone away');
-  now += 11_000;
   await focus();
   expect(q('stale-note')).toBeNull();
   expect(shown()).toEqual(fresh);
@@ -132,7 +131,6 @@ it('the total follows the rows without a recount', async () => {
   // more rows than the known total, and more pages after them: the total is unknown until a recount
   rows = fresh;
   truncated = true;
-  now += 11_000;
   await focus();
   expect(q('row-range')!.textContent).toBe('1–2+');
   expect(api.countRows).toHaveBeenCalledTimes(1);

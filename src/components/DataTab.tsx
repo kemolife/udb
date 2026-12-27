@@ -43,8 +43,6 @@ import FilterBar, { type FilterBarHandle, type FilterMode } from './FilterBar';
 import WriteLock, { LOCKED_HINT } from './WriteLock';
 
 const PAGE_SIZES = [100, 300, 1000];
-/** rows younger than this are not reloaded when the tab or the window gets the focus */
-const FOCUS_REFRESH_AFTER_MS = 10_000;
 let insertSeq = 0;
 
 export default function DataTab({ tab, active }: { tab: TableTab; active: boolean }) {
@@ -102,8 +100,8 @@ export default function DataTab({ tab, active }: { tab: TableTab; active: boolea
   const loadSeq = useRef(0);
   const rowPanelRef = useRef<HTMLDivElement>(null);
   const focusRefresh = useApp((s) => refreshesOnFocus(s, session.config));
-  /** when the rows were last loaded, or a refresh on focus last failed */
-  const loadedAt = useRef(0);
+  /** a refresh on focus is running: another focus does not start a second one */
+  const quietRunning = useRef(false);
   /** the last refresh on focus failed with this error: the rows shown are older */
   const [staleError, setStaleError] = useState<string | null>(null);
 
@@ -146,7 +144,6 @@ export default function DataTab({ tab, active }: { tab: TableTab; active: boolea
       const res = await api.selectPage(id, request, tab.id, unlock);
       if (seq !== loadSeq.current) return;
       setResult(res);
-      loadedAt.current = Date.now();
       setSelectedRows([]);
       gridRef.current?.clearSelection();
       // total in the background; large tables can take a moment
@@ -403,18 +400,13 @@ export default function DataTab({ tab, active }: { tab: TableTab; active: boolea
    * the new ones are here, the selection and the scroll position are kept, and the row count is not run again.
    */
   const quietRefresh = async () => {
-    if (!focusRefresh || !result || error || busy() || Date.now() - loadedAt.current < FOCUS_REFRESH_AFTER_MS) return;
-    // a second focus while this runs does nothing
-    loadedAt.current = Date.now();
+    if (!focusRefresh || !result || error || quietRunning.current || busy()) return;
+    quietRunning.current = true;
     const seq = ++loadSeq.current;
     try {
       const res = await api.selectPage(id, request, tab.id, locksProdWrites ? unlockedRef.current : undefined);
       if (seq !== loadSeq.current) return;
-      if (busyRef.current()) {
-        loadedAt.current = 0; // not shown: the next focus tries again
-        return;
-      }
-      loadedAt.current = Date.now();
+      if (busyRef.current()) return; // not shown: the next focus tries again
       setStaleError(null);
       // the last page gives the exact total; a total the rows have outgrown is dropped until ⌘R counts again
       const end = offset + res.rows.length;
@@ -438,8 +430,9 @@ export default function DataTab({ tab, active }: { tab: TableTab; active: boolea
       });
     } catch (e) {
       if (seq !== loadSeq.current) return;
-      loadedAt.current = Date.now();
       setStaleError((e as Error).message);
+    } finally {
+      quietRunning.current = false;
     }
   };
   const quietRefreshRef = useRef(quietRefresh);
