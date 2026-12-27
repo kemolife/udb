@@ -72,8 +72,8 @@ describe('NULL / DEFAULT in a value menu', () => {
 
 describe('value editor', () => {
   it('isBinaryType: by engine', () => {
-    for (const t of ['blob', 'LONGBLOB', 'varbinary(16)', 'binary(16)', 'bit(1)', 'geometry', 'point', 'multipolygon']) expect(isBinaryType(t, 'mysql')).toBe(true);
-    for (const t of ['text', 'varchar(255)', 'json', 'bigint', "enum('a')"]) expect(isBinaryType(t, 'mysql')).toBe(false);
+    for (const t of ['blob', 'LONGBLOB', 'varbinary(16)', 'binary(16)', 'geometry', 'point', 'multipolygon']) expect(isBinaryType(t, 'mysql')).toBe(true);
+    for (const t of ['text', 'varchar(255)', 'json', 'bigint', 'bit(1)', "enum('a')"]) expect(isBinaryType(t, 'mysql')).toBe(false);
     for (const t of ['bytea', 'BYTEA']) expect(isBinaryType(t, 'postgres')).toBe(true);
     for (const t of ['text', 'jsonb', 'point', 'bytea[]']) expect(isBinaryType(t, 'postgres')).toBe(false);
     expect(isBinaryType('BLOB', 'sqlite')).toBe(true);
