@@ -1,7 +1,8 @@
 //! Guards for queries that Claude runs: one read-only statement, small results.
 
 use crate::error::{AppError, AppResult};
-use crate::model::QueryResult;
+use crate::features::ai_system_data::{Login, Place, Reading, ReadingInput};
+use crate::model::{Engine, QueryResult};
 use crate::sqlgen::{self, Dialect};
 use serde_json::Value;
 use std::time::Duration;
@@ -30,14 +31,38 @@ fn blocked_function(name: &str) -> AppError {
 const SYSTEM_SCHEMAS: &[&str] = &["mysql", "performance_schema", "sys"];
 
 fn system_data() -> AppError {
-    AppError::msg("This query reads MySQL system data (mysql.*, performance_schema, sys or the process list). It is not allowed for AI and CLI reads.")
+    AppError::msg("This reads MySQL system data (mysql.*, performance_schema, sys or the process list). It is not allowed for AI and CLI reads.")
 }
 
-/// Err when `database` is a MySQL system schema (an unqualified `FROM user` would read `mysql.user`).
-pub fn blocked_database(database: Option<&str>) -> AppResult<()> {
-    match database {
-        Some(db) if SYSTEM_SCHEMAS.iter().any(|s| s.eq_ignore_ascii_case(db.trim())) => Err(system_data()),
-        _ => Ok(()),
+/// Err when Claude and `udb` may not read there: a system database of MySQL (an unqualified `FROM user` would read
+/// `mysql.user`) or a system schema of Postgres. Rules: features/ai_system_data.feature.fel
+pub fn blocked_place(engine: Engine, database: Option<&str>, schema: Option<&str>) -> AppResult<()> {
+    let name = match engine {
+        Engine::Mysql => database,
+        Engine::Postgres => schema,
+        Engine::Sqlite => None,
+    };
+    let name = name.unwrap_or_default().trim().to_ascii_lowercase();
+    let system = match engine {
+        Engine::Mysql => SYSTEM_SCHEMAS.contains(&name.as_str()),
+        // Postgres reserves every name that starts with `pg_`
+        Engine::Postgres => name.starts_with("pg_"),
+        Engine::Sqlite => false,
+    };
+    let place = if system {
+        Place::System
+    } else if name == "information_schema" {
+        Place::Catalog
+    } else {
+        Place::Ordinary
+    };
+    // the login is checked where there is a connection: `ai_refusal`
+    match (ReadingInput { engine: engine.into(), place, login: Login::Ordinary }).reading() {
+        Reading::Allowed => Ok(()),
+        _ if engine == Engine::Postgres => Err(AppError::msg(
+            "PostgreSQL system schemas (pg_catalog, information_schema, pg_toast, pg_temp and other pg_*) can't be used for AI and CLI reads.",
+        )),
+        _ => Err(system_data()),
     }
 }
 
@@ -335,18 +360,6 @@ fn pg_blocked(name: &str) -> AppError {
     AppError::msg(format!(
         "{name}() is not allowed: functions that read server files, reach the network, sleep, take locks, change settings or sequences, or run SQL from text are refused in read-only queries."
     ))
-}
-
-/// Err when `schema` is a Postgres system schema. Every `pg_*` name is reserved by Postgres, so all of
-/// them are refused (pg_catalog, pg_toast*, pg_temp*), plus information_schema.
-pub fn blocked_schema(schema: Option<&str>) -> AppResult<()> {
-    let Some(s) = schema.map(|s| s.trim().to_ascii_lowercase()) else { return Ok(()) };
-    if s.starts_with("pg_") || s == "information_schema" {
-        return Err(AppError::msg(
-            "PostgreSQL system schemas (pg_catalog, information_schema, pg_toast, pg_temp and other pg_*) can't be used for AI and CLI reads.",
-        ));
-    }
-    Ok(())
 }
 
 /// Masked Postgres text and what the lexer saw on the way.
@@ -770,10 +783,15 @@ mod tests {
         }
         // SQLite has no such schemas
         assert!(check("SELECT * FROM sys.t", Sqlite).is_ok());
-        assert!(blocked_database(Some("mysql")).is_err());
-        assert!(blocked_database(Some("Performance_Schema")).is_err());
-        assert!(blocked_database(Some("shop")).is_ok());
-        assert!(blocked_database(None).is_ok());
+        let blocked = |engine, database| blocked_place(engine, database, None).is_err();
+        assert!(blocked(Engine::Mysql, Some("mysql")));
+        assert!(blocked(Engine::Mysql, Some("Performance_Schema")));
+        for ok in [Some("shop"), Some("information_schema"), None] {
+            assert!(!blocked(Engine::Mysql, ok), "{ok:?}");
+        }
+        // a Postgres database or a SQLite file may have such a name
+        assert!(!blocked(Engine::Postgres, Some("sys")));
+        assert!(!blocked(Engine::Sqlite, Some("mysql")));
     }
 
     #[test]
@@ -1117,6 +1135,7 @@ mod tests {
 
     #[test]
     fn postgres_blocked_schema() {
+        let blocked_schema = |schema| blocked_place(Engine::Postgres, None, schema);
         for s in ["pg_catalog", "PG_CATALOG", " pg_catalog ", "information_schema", "pg_toast", "pg_toast_temp_1", "pg_temp_3", "pg_anything"] {
             assert!(blocked_schema(Some(s)).is_err(), "should refuse schema {s}");
         }

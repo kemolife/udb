@@ -1,0 +1,75 @@
+feature table_editing
+  "When the rows of an open table can be edited, and what the user reads if they cannot."
+
+given kind: table | view
+given key: complete | missing | unknown
+  "The primary key. `complete`: the loaded rows contain all of it. `unknown`: the rows or the structure are not loaded."
+given writes: allowed | refused
+  "The answer of `production_writes` for this tab."
+
+decide editing: on | off
+  "Whether cells can be edited and rows can be added or deleted."
+
+rule row_can_be_found
+  when kind is table and key is complete and writes is allowed
+  then on
+  because "The primary key says which row to change."
+
+rule no_key
+  when key is missing or unknown
+  then off
+  because "Without the whole primary key a change could reach other rows."
+
+rule views
+  when kind is view
+  then off
+  because "A view has no rows of its own."
+
+rule no_writes
+  when writes is refused
+  then off
+  because "The server refuses changes from this tab until the user unlocks writes."
+
+decide note: none | view | no_primary_key | locked
+  "The note below the table that says why it is read-only."
+
+rule editable
+  when editing is on
+  then none
+  because "There is nothing to explain."
+
+rule loading
+  when kind is table and key is unknown
+  then none
+  because "uDB does not know the reason yet."
+
+rule view_note
+  when kind is view
+  then view
+  because "A view stays read-only whatever the user does."
+
+rule key_note
+  when kind is table and key is missing
+  then no_primary_key
+  because "Unlocking writes would not help, so the key is the reason to show."
+
+rule lock_note
+  when kind is table and key is complete and writes is refused
+  then locked
+  because "The user can change this with Unlock writes."
+
+case "a production table without a primary key"
+  when kind is table, key is missing, writes is refused
+  then no_primary_key
+
+never "a change without a primary key"
+  when key is not complete and editing is on
+
+never "a change in a tab that may not write"
+  when writes is refused and editing is on
+
+never "uDB suggests unlocking when that does not help"
+  when key is not complete and note is locked
+
+never "a table with a known key is read-only without a reason"
+  when key is not unknown and editing is off and note is none

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { asksBeforeRun, defaultPort, defaultUser, engineLabel, isServer, pickSchema, prodLocked, quoteIdent, rollbackNote, scopeKey, splitTableKey, sqlDialectName, tableTitle, unlockQuestion, writesRefused } from './engine';
+import { asksBeforeEveryRow, asksBeforeRun, defaultPort, defaultUser, engineLabel, isServer, pickSchema, prodLocked, quoteIdent, rollbackNote, scopeKey, splitTableKey, sqlDialectName, tableTitle, unlockQuestion, writesRefused } from './engine';
 import type { DbObject, QueryResult } from './types';
 
 it('knows server engines', () => {
@@ -125,4 +125,11 @@ it('asks before a change on production, and parses the SQL only when the answer 
   expect(await asksBeforeRun({ engine: 'postgres', environment: 'prod' }, false, changes)).toBe(false);
   expect(await asksBeforeRun({ engine: 'mysql', environment: 'staging' }, false, changes)).toBe(false);
   expect(changes.mock.calls.length).toBe(2);
+});
+
+it('asks before a change of every row, except where the server refuses it', () => {
+  for (const engine of ['mysql', 'postgres', 'sqlite'] as const) expect(asksBeforeEveryRow({ engine, environment: 'local' }, false)).toBe(true);
+  expect(asksBeforeEveryRow({ engine: 'postgres', environment: 'prod' }, false)).toBe(false);
+  expect(asksBeforeEveryRow({ engine: 'postgres', environment: 'prod' }, true)).toBe(true);
+  expect(asksBeforeEveryRow({ engine: 'mysql', environment: 'prod' }, false)).toBe(true);
 });

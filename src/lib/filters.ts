@@ -1,3 +1,4 @@
+import { literal, textSearch, type Column } from '../features/filter_value';
 import { quoteIdent } from './engine';
 import { isSqlExpr, type Cell, type Engine } from './types';
 
@@ -65,23 +66,30 @@ export function cellLiteral(engine: Engine, v: Cell): string {
   return stringLiteral(engine, v);
 }
 
-const NUMERIC_TYPE = /int|decimal|numeric|float|double|real|year|bit|bool|serial/i;
+const NUMERIC_TYPE = /(?<!po)int|decimal|numeric|float|double|real|year|serial/i;
 const NUMBER = /^-?\d+(\.\d+)?$/;
 /** Postgres column types that LIKE takes without a cast */
 const PG_TEXT_TYPE = /^\s*(text|character varying|varchar|character|char|bpchar|citext|name)\b/i;
 
-/** A Postgres text column; an array of text (`text[]`, `character varying(20)[]`) is not one: LIKE needs `::text`. */
-function isPgTextType(type: string | undefined): boolean {
-  return !!type && PG_TEXT_TYPE.test(type) && !type.trim().endsWith(']');
+/** Postgres number types; others contain `int` too, such as `interval`, `point` and `int4range` */
+const PG_NUMBER_TYPE = /^\s*(smallint|integer|bigint|int[248]?|numeric|decimal|real|double precision|float[48]?|(small|big)?serial)\b/i;
+
+/** What a column holds, for the rules in features/filter_value.feature.fel */
+export function filterColumn(engine: Engine, type: string | undefined): Column {
+  // the brackets can hold anything: enum('point','bit')
+  const name = (type ?? '').replace(/\(.*\)/s, '').trim();
+  if (name.endsWith(']')) return 'other'; // a Postgres array
+  if (/^bool/i.test(name)) return 'boolean';
+  if (/^bit\b/i.test(name)) return 'bits';
+  if (engine === 'postgres') return PG_TEXT_TYPE.test(name) ? 'text' : PG_NUMBER_TYPE.test(name) ? 'number' : 'other';
+  return NUMERIC_TYPE.test(name) ? 'number' : 'other';
 }
 
 /** Value literal: numbers stay unquoted in numeric columns, everything else is a quoted string. */
 function valueLiteral(engine: Engine, value: string, columnType: string | undefined): string {
   const v = value.trim();
-  // Postgres has no boolean = integer: a quoted '1' / 'true' works for a boolean column
-  if (engine === 'postgres' && columnType && /bool/i.test(columnType)) return stringLiteral(engine, value);
-  if (columnType && NUMERIC_TYPE.test(columnType) && NUMBER.test(v)) return v;
-  return stringLiteral(engine, value);
+  const facts = { engine, column: filterColumn(engine, columnType), value: NUMBER.test(v) ? 'number' : 'words' } as const;
+  return literal(facts) === 'plain' ? v : stringLiteral(engine, value);
 }
 
 /** LIKE pattern with % and _ in the value matched literally (escape character `!`, same in MySQL and SQLite) */
@@ -98,7 +106,7 @@ export function ruleCondition(rule: FilterRule, engine: Engine, columnTypes: Rec
   // Postgres: text matching needs a text column (`::text` for numbers, dates, uuid…), and "contains" & co. ignore case
   // like MySQL's default collation does (ILIKE)
   const pg = engine === 'postgres';
-  const textCol = pg && !isPgTextType(type) ? `${col}::text` : col;
+  const textCol = textSearch({ engine, column: filterColumn(engine, type) }) === 'as_text' ? `${col}::text` : col;
   const like = pg ? 'ILIKE' : 'LIKE';
   const lit = (v: string) => valueLiteral(engine, v, type);
   const list = (v: string) =>

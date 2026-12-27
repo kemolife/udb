@@ -3,6 +3,7 @@
 use super::values::*;
 use super::{Access, Pooled, PostgresSession, SERVER_FILE_ROLES, SUPERUSER_MESSAGE, UNLOCK_MESSAGE, server_role_message};
 use crate::error::{AppError, AppResult};
+use crate::features::ai_system_data::{Login, Place, Reading, ReadingInput};
 use crate::features::{app, binary_takes_text, cell_edit};
 use crate::model::*;
 use crate::sqlgen::{self, Dialect};
@@ -157,7 +158,7 @@ impl PostgresSession {
     /// Claude, MCP and `udb`: one statement in a READ ONLY transaction with statement_timeout, always rolled
     /// back. Refused for system schemas and for superusers. The caller runs `readonly::check` first.
     pub async fn select_read_only(&self, database: Option<&str>, schema: Option<&str>, sql: &str, max_rows: usize) -> AppResult<QueryResult> {
-        crate::readonly::blocked_schema(schema)?;
+        crate::readonly::blocked_place(crate::model::Engine::Postgres, None, schema)?;
         let timeout = crate::readonly::TIMEOUT;
         let tx = self.begin(database, schema, Access::Guarded).await?;
         if let Some(refusal) = ai_refusal(&tx.c).await? {
@@ -325,24 +326,33 @@ async fn superuser(c: &Client) -> AppResult<bool> {
 }
 
 /// The message for a login Claude, MCP and `udb` must not use, checked in the caller's transaction.
+/// Rules: features/ai_system_data.feature.fel
 async fn ai_refusal(c: &Client) -> AppResult<Option<String>> {
     // a member of a superuser role could become it with SET ROLE: treated as a superuser too
     let row = c
         .query_one("SELECT EXISTS (SELECT 1 FROM pg_roles r WHERE r.rolsuper AND pg_has_role(current_user, r.oid, 'MEMBER'))", &[])
         .await?;
-    if superuser(c).await? || row.get::<_, bool>(0) {
-        return Ok(Some(SUPERUSER_MESSAGE.to_string()));
-    }
+    let superuser = superuser(c).await? || row.get::<_, bool>(0);
+    let mut file_role = None;
     for role in SERVER_FILE_ROLES {
         // the role is missing on very old servers: then nobody is a member
         let row = c
             .query_one("SELECT CASE WHEN EXISTS (SELECT 1 FROM pg_roles WHERE rolname = $1::text) THEN pg_has_role(current_user, $1::text, 'MEMBER') ELSE false END", &[role])
             .await?;
         if row.get::<_, bool>(0) {
-            return Ok(Some(server_role_message(role)));
+            file_role = Some(role);
+            break;
         }
     }
-    Ok(None)
+    let login = match (superuser, file_role) {
+        (true, _) => Login::Superuser,
+        (false, Some(_)) => Login::ServerFiles,
+        (false, None) => Login::Ordinary,
+    };
+    Ok(match (ReadingInput { engine: app::Engine::Postgres, place: Place::Ordinary, login }).reading() {
+        Reading::Allowed => None,
+        _ => Some(file_role.filter(|_| login == Login::ServerFiles).map_or(SUPERUSER_MESSAGE.to_string(), |r| server_role_message(r))),
+    })
 }
 
 

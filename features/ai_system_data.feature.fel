@@ -1,0 +1,62 @@
+feature ai_system_data
+  "Which parts of a database server Claude and `udb` may not read, whatever the access setting is."
+
+use app
+
+given engine: Engine
+given place: ordinary | catalog | system
+  "Where the tables are. `catalog` is information_schema, which describes the tables. `system` is what the server keeps for itself: the databases mysql, performance_schema and sys in MySQL, and every pg_ schema in PostgreSQL."
+given login: ordinary | superuser | server_files
+  "The database user. `server_files` has a PostgreSQL role that reads or writes files on the server or starts programs there. uDB checks this only in PostgreSQL."
+
+decide reading: allowed | place_refused | superuser_refused | server_files_refused
+  "Whether tables may be listed, described and read."
+
+rule system_place
+  when place is system and engine is mysql or postgres
+  then place_refused
+  because "The server keeps password hashes and the queries of other users there."
+
+rule postgres_catalog
+  when place is catalog and engine is postgres
+  then place_refused
+  because "It can show the options of foreign servers, which may contain passwords. `describe` gives the structure without it."
+
+rule postgres_superuser
+  when engine is postgres and place is ordinary and login is superuser
+  then superuser_refused
+  because "A superuser can leave a read-only transaction and reach the files of the server."
+
+rule postgres_server_files
+  when engine is postgres and place is ordinary and login is server_files
+  then server_files_refused
+  because "Even a SELECT could read files or start programs on the server."
+
+rule postgres_ordinary
+  when engine is postgres and place is ordinary and login is ordinary
+  then allowed
+  because "The access setting of the connection decides the rest."
+
+rule mysql_open
+  when engine is mysql and place is ordinary or catalog
+  then allowed
+  because "In MySQL information_schema shows only what the user may see anyway."
+
+rule sqlite
+  when engine is sqlite
+  then allowed
+  because "SQLite is one file without users or system databases."
+
+case "udb tables --db mysql"
+  when engine is mysql, place is system
+  then place_refused
+
+case "a query in pg_catalog"
+  when engine is postgres, place is system
+  then place_refused
+
+never "AI reads the system data of a server"
+  when engine is mysql or postgres and place is system and reading is allowed
+
+never "AI works as a PostgreSQL superuser"
+  when engine is postgres and login is not ordinary and reading is allowed

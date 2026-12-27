@@ -8,11 +8,15 @@ export type Tab = 'locked' | 'unlocked';
 
 export type Script = 'reads_only' | 'changes_data';
 
+export type Rows = 'some' | 'every';
+
 export type Protection = 'none' | 'write_lock';
 
 export type Writes = 'allowed' | 'refused';
 
 export type Question = 'none' | 'production';
+
+export type EveryRowQuestion = 'none' | 'asked';
 
 const is = (value: string, option: string): boolean => value === option;
 
@@ -63,4 +67,21 @@ export function question(input: QuestionInput): Question {
   if (is(input.environment, 'local') || is(input.environment, 'dev') || is(input.environment, 'staging')) return 'none';
   // change_on_production: On production the user confirms every run that changes data or schema.
   return 'production';
+}
+
+export interface EveryRowQuestionInput {
+  engine: Engine;
+  environment: Environment;
+  tab: Tab;
+  rows: Rows;
+}
+
+export function everyRowQuestion(input: EveryRowQuestionInput): EveryRowQuestion {
+  const writesValue = writes(input);
+  // cannot_change_rows: The server refuses the change, so there is nothing to confirm.
+  if (is(writesValue, 'refused')) return 'none';
+  // some_rows: The SQL says which rows it changes.
+  if (is(input.rows, 'some')) return 'none';
+  // all_rows: A missing WHERE is often a mistake, on every connection.
+  return 'asked';
 }

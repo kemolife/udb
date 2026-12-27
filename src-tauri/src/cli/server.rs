@@ -193,7 +193,7 @@ async fn schema_command(state: &AppState, req: &Request) -> Value {
         Err(e) => return failed(e),
     }
     let schema = schema(state, &c, req.schema.as_deref());
-    if let Err(e) = readonly::blocked_schema(schema.as_deref()) {
+    if let Err(e) = readonly::blocked_place(c.engine, db.as_deref(), schema.as_deref()) {
         return blocked(e);
     }
     let res = async {
@@ -257,19 +257,16 @@ async fn query(state: &AppState, req: &Request) -> Value {
             return blocked(e);
         }
     };
-    // Postgres: no system schemas, no superuser or server-file roles
-    let refused = match c.engine {
-        Engine::Postgres => match readonly::blocked_schema(schema.as_deref()) {
-            Err(e) => Some(e),
-            Ok(()) => match refusal(&s, db.as_deref()).await {
-                Ok(r) => r,
-                Err(e) => {
-                    log(false, Some(e.to_string()), None);
-                    return failed(e);
-                }
-            },
+    // no system data; Postgres: no superuser or server-file roles
+    let refused = match readonly::blocked_place(c.engine, db.as_deref(), schema.as_deref()) {
+        Err(e) => Some(e),
+        Ok(()) => match refusal(&s, db.as_deref()).await {
+            Ok(r) => r,
+            Err(e) => {
+                log(false, Some(e.to_string()), None);
+                return failed(e);
+            }
         },
-        Engine::Mysql | Engine::Sqlite => None,
     };
     if let Some(e) = refused {
         log(false, Some(format!("Blocked: {e}")), None);
@@ -495,6 +492,11 @@ mod tests {
         assert_eq!(w["blocked"], true, "{w}");
         let gone = handle(&state, Request { sql: Some("SHOW TABLES LIKE 'rowline_cli_nope'".into()), ..req("query") }).await;
         assert_eq!(gone["data"]["rowCount"], 0);
+        // names and columns of the server's own tables are closed too, as in Postgres
+        for cmd in ["tables", "describe"] {
+            let r = handle(&state, Request { db: Some("mysql".into()), table: Some("user".into()), ..req(cmd) }).await;
+            assert_eq!(r["blocked"], true, "{cmd}: {r}");
+        }
     }
 
     #[tokio::test]
