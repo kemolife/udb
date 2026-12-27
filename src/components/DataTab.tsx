@@ -28,7 +28,7 @@ import type { Relation } from '../lib/diagram';
 import { primaryKeyAt, validRowIndexes } from '../lib/rows';
 import { type Cell, type QueryResult, type RowValues, type SortSpec, type TableStructure } from '../lib/types';
 import { MOD, cx, formatCount, matchKey } from '../lib/ui';
-import { useApp, type TableTab } from '../store/app';
+import { refreshesOnFocus, useApp, type TableTab } from '../store/app';
 import { useWs, useWsActions } from '../store/workspace';
 import DataGrid, { type DataGridHandle, type RowState } from './DataGrid';
 import ReviewDialog from './ReviewDialog';
@@ -42,6 +42,8 @@ import FilterBar, { type FilterBarHandle, type FilterMode } from './FilterBar';
 import WriteLock, { LOCKED_HINT } from './WriteLock';
 
 const PAGE_SIZES = [100, 300, 1000];
+/** rows younger than this are not reloaded when the tab or the window gets the focus */
+const FOCUS_REFRESH_AFTER_MS = 10_000;
 let insertSeq = 0;
 
 export default function DataTab({ tab, active }: { tab: TableTab; active: boolean }) {
@@ -96,6 +98,12 @@ export default function DataTab({ tab, active }: { tab: TableTab; active: boolea
   const gridRef = useRef<DataGridHandle>(null);
   const filterRef = useRef<FilterBarHandle>(null);
   const loadSeq = useRef(0);
+  const rowPanelRef = useRef<HTMLDivElement>(null);
+  const focusRefresh = useApp((s) => refreshesOnFocus(s, session.config));
+  /** when the rows were last loaded, or a refresh on focus last failed */
+  const loadedAt = useRef(0);
+  /** the last refresh on focus failed with this error: the rows shown are older */
+  const [staleError, setStaleError] = useState<string | null>(null);
 
   const changes = history.present;
   const pending = countChanges(changes);
@@ -121,17 +129,23 @@ export default function DataTab({ tab, active }: { tab: TableTab; active: boolea
   const countedFor = useRef<string | null>(null);
   const countSeq = useRef(0);
 
+  const request = useMemo(
+    () => ({ database, ...(engine === 'postgres' ? { schema } : {}), table: tab.table, filter: filter || null, sort, limit, offset }),
+    [database, engine, schema, tab.table, filter, sort, limit, offset],
+  );
+
   const load = useCallback(async (recount = false) => {
     const seq = ++loadSeq.current;
     setLoading(true);
     setError(null);
-    const request = { database, ...(engine === 'postgres' ? { schema } : {}), table: tab.table, filter: filter || null, sort, limit, offset };
+    setStaleError(null);
     // the unlock only goes along on Postgres (other engines ignore it)
     const unlock = engine === 'postgres' ? unlockedRef.current : undefined;
     try {
       const res = unlock === undefined ? await api.selectPage(id, request, tab.id) : await api.selectPage(id, request, tab.id, unlock);
       if (seq !== loadSeq.current) return;
       setResult(res);
+      loadedAt.current = Date.now();
       setSelectedRows([]);
       gridRef.current?.clearSelection();
       // total in the background; large tables can take a moment
@@ -157,7 +171,7 @@ export default function DataTab({ tab, active }: { tab: TableTab; active: boolea
       if (seq === loadSeq.current) setLoading(false);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- tableTotal only skips a repeated count
-  }, [id, database, schema, tab.id, tab.table, filter, sort, limit, offset]);
+  }, [id, tab.id, request]);
 
   useEffect(() => {
     if (tab.view === 'data') load();
@@ -368,6 +382,66 @@ export default function DataTab({ tab, active }: { tab: TableTab; active: boolea
     setHistory(emptyHistory());
     load(true);
   };
+
+  /** The user is in the middle of something that new rows would disturb. Menus, dialogs and cell editors open in #portal. */
+  const busy = () =>
+    pending > 0 ||
+    saving ||
+    loading ||
+    !!document.getElementById('portal')?.childElementCount ||
+    !!(cellMenu || editorCell || headerMenu || review) ||
+    (!!rowPanelRef.current?.contains(document.activeElement) && !!document.activeElement?.matches('input, textarea, select'));
+  // read again when the rows arrive: an edit may have started meanwhile
+  const busyRef = useRef(busy);
+  busyRef.current = busy;
+
+  /**
+   * The tab or the window got the focus: reloads this page without disturbing the user. The old rows stay until
+   * the new ones are here, the selection and the scroll position are kept, and the row count is not run again.
+   */
+  const quietRefresh = async () => {
+    if (!focusRefresh || !result || error || busy() || Date.now() - loadedAt.current < FOCUS_REFRESH_AFTER_MS) return;
+    // a second focus while this runs does nothing
+    loadedAt.current = Date.now();
+    const seq = ++loadSeq.current;
+    try {
+      const res = engine === 'postgres' ? await api.selectPage(id, request, tab.id, unlockedRef.current) : await api.selectPage(id, request, tab.id);
+      if (seq !== loadSeq.current) return;
+      if (busyRef.current()) {
+        loadedAt.current = 0; // not shown: the next focus tries again
+        return;
+      }
+      loadedAt.current = Date.now();
+      setStaleError(null);
+      const sameColumns = JSON.stringify(res.columns) === JSON.stringify(result.columns);
+      if (sameColumns && res.truncated === result.truncated && JSON.stringify(res.rows) === JSON.stringify(result.rows)) return;
+      // the same columns object keeps the column widths
+      setResult(sameColumns ? { ...res, columns: result.columns } : res);
+      const places = new Map<string, number>();
+      res.rows.forEach((_, r) => {
+        const key = primaryKeyAt(res.rows, res.columns, pkColumns, r);
+        if (key) places.set(rowKeyString(key), r);
+      });
+      gridRef.current?.moveSelection((row) => {
+        const key = primaryKeyAt(result.rows, result.columns, pkColumns, row);
+        return (key && places.get(rowKeyString(key))) ?? null;
+      });
+    } catch (e) {
+      if (seq !== loadSeq.current) return;
+      loadedAt.current = Date.now();
+      setStaleError((e as Error).message);
+    }
+  };
+  const quietRefreshRef = useRef(quietRefresh);
+  quietRefreshRef.current = quietRefresh;
+  const visible = active && tab.view === 'data';
+  useEffect(() => {
+    if (!visible) return;
+    const onFocus = () => void quietRefreshRef.current();
+    onFocus();
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
+  }, [visible]);
 
   // keyboard shortcuts while this tab is visible
   useEffect(() => {
@@ -625,6 +699,12 @@ export default function DataTab({ tab, active }: { tab: TableTab; active: boolea
           )}
           {tab.objectKind === 'view' && <span className="ml-1 whitespace-nowrap text-[11.5px] text-ink-3">View · read-only</span>}
 
+          {staleError && !error && (
+            <span className="ml-1 shrink-0 whitespace-nowrap text-[11.5px] text-danger" title={staleError} data-testid="stale-note">
+              Couldn’t refresh · older rows
+            </span>
+          )}
+
           {/* the count takes the free middle space and is cut (…) instead of drawing over the buttons */}
           <div className="flex min-w-0 flex-1 justify-center px-2">
           {result && !error && (
@@ -692,6 +772,7 @@ export default function DataTab({ tab, active }: { tab: TableTab; active: boolea
       </div>
 
       {rowPanelOpen && result && (
+        <div className="contents" ref={rowPanelRef}>
         <RowPanel
           columns={columns}
           structure={structure}
@@ -714,6 +795,7 @@ export default function DataTab({ tab, active }: { tab: TableTab; active: boolea
           onSave={startSave}
           onDiscard={discard}
         />
+        </div>
       )}
 
       {cellMenu && (

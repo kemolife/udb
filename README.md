@@ -239,6 +239,10 @@ and its login — no API key.
 | `⌘R` | Refresh data |
 | `⌘F` | Focus the `WHERE` filter |
 
+A table also reloads its rows when you come back to its tab or to the window, unless you have unsaved
+changes or something open, or the rows are less than 10 seconds old. The row count is only updated by `⌘R`.
+Turn this on or off per connection in the `⋯` menu (*Refresh tables on focus*); it is off by default on prod.
+
 ## Where your data lives
 
 Everything stays on your Mac, in `~/Library/Application Support/app.rowline.desktop/`:

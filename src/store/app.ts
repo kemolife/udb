@@ -136,6 +136,9 @@ export interface AppState {
 
   setTheme: (t: ThemeMode) => void;
   setColorStyle: (s: ColorStyle) => void;
+  /** connections where the user turned "refresh on focus" on or off; others use the default (see `refreshesOnFocus`) */
+  focusRefresh: Record<string, boolean>;
+  setFocusRefresh: (cid: string, on: boolean) => void;
   loadConnections: () => Promise<void>;
   connect: (id: string) => Promise<void>;
   /** After a connection was saved: updates an open workspace and offers to reconnect when needed. */
@@ -257,6 +260,9 @@ export const isDirty = (w: Workspace | undefined) => !!w && Object.values(w.dirt
 /** Key of per-database sidebar lists (pinned, recent) and schema data; Postgres adds the schema (`id/shop/billing`) */
 export const tableKey = (cid: string, database: string | null, schema?: string | null) => `${cid}/${scopeKey(database, schema) ?? ''}`;
 
+/** Whether table tabs reload their rows when they or the window get the focus: on by default, except on prod */
+export const refreshesOnFocus = (s: Pick<AppState, 'focusRefresh'>, c: Pick<ConnectionConfig, 'id' | 'environment'>): boolean => s.focusRefresh[c.id] ?? c.environment !== 'prod';
+
 export const useApp = create<AppState>((set, get) => {
   /** Updates one workspace; does nothing when the connection was closed meanwhile. */
   const patchWs = (cid: string, fn: (w: Workspace) => Partial<Workspace>) => {
@@ -295,6 +301,7 @@ export const useApp = create<AppState>((set, get) => {
   return {
     theme: readTheme(),
     colorStyle: readColorStyle(),
+    focusRefresh: readJson('rowline.focusRefresh', {}),
     connections: [],
     connecting: null,
     workspaces: {},
@@ -333,6 +340,12 @@ export const useApp = create<AppState>((set, get) => {
       }
       applyColorStyle(colorStyle);
       set({ colorStyle });
+    },
+
+    setFocusRefresh: (cid, on) => {
+      const focusRefresh = { ...get().focusRefresh, [cid]: on };
+      writeJson('rowline.focusRefresh', focusRefresh);
+      set({ focusRefresh });
     },
 
     loadConnections: async () => {

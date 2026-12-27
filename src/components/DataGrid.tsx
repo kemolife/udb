@@ -19,6 +19,7 @@ import { isSqlExpr, type Cell, type Engine, type ResultColumn, type SortSpec } f
 import { cellStats, formatCell, formatNumber, withAlpha } from '../lib/ui';
 import { useApp } from '../store/app';
 import { useIsDark } from '../lib/useIsDark';
+import { movedSelection } from '../lib/gridSelection';
 import { CHEVRON_W, GridRowsVersion, enumCellRenderer, isEnumCell, onChevron, type EnumCell } from './enumCell';
 
 export type RowState = 'edited' | 'inserted' | 'deleted' | null;
@@ -54,6 +55,8 @@ export interface DataGridHandle {
   clearSelection: () => void;
   /** scrolls to a row and selects it (first cell) */
   selectRow: (row: number) => void;
+  /** the rows moved: selects the same ones at their new index (null: the row is gone); the scroll position stays */
+  moveSelection: (newIndex: (row: number) => number | null) => void;
 }
 
 /** NULL is shown as a faint dash, so real values stand out */
@@ -220,6 +223,11 @@ const DataGrid = forwardRef<DataGridHandle, DataGridProps>(function DataGrid(pro
       reportRows(sel);
       // no focus() here: focusing the grid makes it reset the selection to its first cell
       editorRef.current?.scrollTo(0, row, 'vertical', 0, 0, { vAlign: 'center' });
+    },
+    moveSelection: (newIndex) => {
+      const sel = movedSelection(selection, newIndex);
+      setSelection(sel);
+      reportRows(sel);
     },
   }));
 

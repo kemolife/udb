@@ -4,7 +4,7 @@ import { api, confirmDialog, pickOpenPath, pickSavePath } from '../lib/api';
 import type { JobStatus } from '../lib/types';
 import { cx } from '../lib/ui';
 import { useDismiss } from '../lib/useDismiss';
-import { useApp } from '../store/app';
+import { refreshesOnFocus, useApp } from '../store/app';
 import { useWs, useWsActions } from '../store/workspace';
 import AppearanceSwitches from './Appearance';
 
@@ -38,6 +38,8 @@ export default function BackupMenu() {
   const target = engine === 'mysql' ? database ?? '' : session.info.currentDatabase ?? session.config.name;
   const extension = engine === 'mysql' ? 'sql' : 'sqlite';
   const toast = useApp((s) => s.toast);
+  const focusRefresh = useApp((s) => refreshesOnFocus(s, session.config));
+  const setFocusRefresh = useApp((s) => s.setFocusRefresh);
 
   const start = async (kind: 'backup' | 'restore') => {
     setOpen(false);
@@ -102,6 +104,11 @@ export default function BackupMenu() {
       {open && (
         <div className="fade-in absolute right-0 top-9 z-50 w-[300px] rounded-lg border border-line-strong bg-surface-2 p-1 text-[12.5px] shadow-[var(--shadow)]">
           <AppearanceSwitches stacked />
+          <div className="my-1 h-px bg-line" />
+          <label className={item} title="Reload a table’s rows when you come back to its tab or to the window. Set per connection; off by default on prod.">
+            <input type="checkbox" checked={focusRefresh} onChange={(e) => setFocusRefresh(session.connectionId, e.target.checked)} data-testid="focus-refresh" />
+            Refresh tables on focus
+          </label>
           {/* no backup or restore for PostgreSQL yet */}
           {engine !== 'postgres' && (
             <>
