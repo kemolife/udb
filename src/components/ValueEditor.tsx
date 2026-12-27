@@ -12,6 +12,7 @@ import { isSqlExpr, type Cell, type Engine, type SqlExpr } from '../lib/types';
 import { cx, MOD } from '../lib/ui';
 import { useDismiss } from '../lib/useDismiss';
 import { useIsDark } from '../lib/useIsDark';
+import CopyButton from './CopyButton';
 
 interface Props {
   /** column name and type, shown in the header */
@@ -206,6 +207,7 @@ export default function ValueEditor({ name, type, engine, value, nullable, readO
               Format
             </button>
           )}
+          <CopyButton text={() => output} label="Copy value" className="disabled:opacity-40" disabled={!!special} testId="value-copy" />
           <button className="icon-btn" onClick={() => void cancel()} aria-label="Close">
             <X size={15} />
           </button>
