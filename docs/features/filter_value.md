@@ -59,3 +59,5 @@ Confirmed cases:
 | Case | When | Result |
 |---|---|---|
 | part of a number in PostgreSQL | engine is postgres, column is number | as_text |
+| part of a text in PostgreSQL | engine is postgres, column is text | direct |
+| part of a number in MySQL | engine is mysql, column is number | direct |

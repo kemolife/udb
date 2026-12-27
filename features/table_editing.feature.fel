@@ -62,6 +62,22 @@ case "a production table without a primary key"
   when kind is table, key is missing, writes is refused
   then no_primary_key
 
+case "a table that can be edited"
+  when kind is table, key is complete, writes is allowed
+  then none
+
+case "a table that is still loading"
+  when kind is table, key is unknown
+  then none
+
+case "a view"
+  when kind is view
+  then view
+
+case "a locked production table"
+  when kind is table, key is complete, writes is refused
+  then locked
+
 never "a change without a primary key"
   when key is not complete and editing is on
 

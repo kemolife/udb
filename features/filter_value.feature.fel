@@ -75,6 +75,14 @@ case "part of a number in PostgreSQL"
   when engine is postgres, column is number
   then as_text
 
+case "part of a text in PostgreSQL"
+  when engine is postgres, column is text
+  then direct
+
+case "part of a number in MySQL"
+  when engine is mysql, column is number
+  then direct
+
 never "typed words go into the SQL without quotes"
   when value is words and literal is plain
 

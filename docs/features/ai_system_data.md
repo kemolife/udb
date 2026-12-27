@@ -41,3 +41,9 @@ Confirmed cases:
 |---|---|---|
 | udb tables --db mysql | engine is mysql, place is system | place_refused |
 | a query in pg_catalog | engine is postgres, place is system | place_refused |
+| information_schema in PostgreSQL | engine is postgres, place is catalog | place_refused |
+| information_schema in MySQL | engine is mysql, place is catalog | allowed |
+| a PostgreSQL superuser | engine is postgres, place is ordinary, login is superuser | superuser_refused |
+| a PostgreSQL user who can read server files | engine is postgres, place is ordinary, login is server_files | server_files_refused |
+| an ordinary PostgreSQL user | engine is postgres, place is ordinary, login is ordinary | allowed |
+| a SQLite file | engine is sqlite | allowed |

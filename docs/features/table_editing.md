@@ -53,3 +53,7 @@ Confirmed cases:
 | Case | When | Result |
 |---|---|---|
 | a production table without a primary key | kind is table, key is missing, writes is refused | no_primary_key |
+| a table that can be edited | kind is table, key is complete, writes is allowed | none |
+| a table that is still loading | kind is table, key is unknown | none |
+| a view | kind is view | view |
+| a locked production table | kind is table, key is complete, writes is refused | locked |

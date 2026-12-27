@@ -55,6 +55,30 @@ case "a query in pg_catalog"
   when engine is postgres, place is system
   then place_refused
 
+case "information_schema in PostgreSQL"
+  when engine is postgres, place is catalog
+  then place_refused
+
+case "information_schema in MySQL"
+  when engine is mysql, place is catalog
+  then allowed
+
+case "a PostgreSQL superuser"
+  when engine is postgres, place is ordinary, login is superuser
+  then superuser_refused
+
+case "a PostgreSQL user who can read server files"
+  when engine is postgres, place is ordinary, login is server_files
+  then server_files_refused
+
+case "an ordinary PostgreSQL user"
+  when engine is postgres, place is ordinary, login is ordinary
+  then allowed
+
+case "a SQLite file"
+  when engine is sqlite
+  then allowed
+
 never "AI reads the system data of a server"
   when engine is mysql or postgres and place is system and reading is allowed
 
