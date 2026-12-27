@@ -17,7 +17,7 @@ use tokio_postgres::{CancelToken, Client, Config};
 mod queries;
 mod schema;
 #[cfg(test)]
-mod test_support;
+pub(crate) mod test_support;
 mod values;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);

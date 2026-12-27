@@ -5,6 +5,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { api } from '../lib/api';
 import { isServer, splitTableKey } from '../lib/engine';
+import { ENGINES } from '../lib/engineConfig';
 import { columnHits, score, tableHits } from '../lib/paletteSearch';
 import { MOD, cx } from '../lib/ui';
 import { tableKey, useApp } from '../store/app';
@@ -54,12 +55,12 @@ export default function CommandPalette() {
   }, [cid, session.database]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const items = useMemo<Item[]>(() => {
-    const pg = session.config.engine === 'postgres';
+    const { schemas } = ENGINES[session.config.engine];
     const sidebarSchema = session.schema ?? 'public';
     // Postgres: `schema_columns` keys name the schema outside `public` (`billing.invoices`); the sidebar's own
     // tables are known by their plain name
-    const where = (key: string) => (pg ? splitTableKey(key, 'public', session.schemas) : null);
-    const keyOf = (name: string) => (pg && sidebarSchema !== 'public' ? `${sidebarSchema}.${name}` : name);
+    const where = (key: string) => (schemas ? splitTableKey(key, 'public', session.schemas) : null);
+    const keyOf = (name: string) => (schemas && sidebarSchema !== 'public' ? `${sidebarSchema}.${name}` : name);
     const kindOf = new Map(session.objects.map((o) => [keyOf(o.name), o.kind]));
     /** opens a table by its key; Postgres also switches the sidebar to its schema */
     const open = (key: string, view?: 'data' | 'structure') => {
@@ -132,8 +133,8 @@ export default function CommandPalette() {
         .slice(0, max)
         .map((x) => x.it);
     // Postgres: tables of every schema (keys of the column lists), the sidebar's own first when they tie
-    const allTables = pg ? [...new Set([...session.objects.map((o) => keyOf(o.name)), ...tableHits(Object.keys(columns), needle, 40)])] : session.objects.map((o) => o.name);
-    const tables = ranked([...allTables.map((k) => table(k, 'Tables')), ...structure], (it) => it.label, 15, pg ? (it) => it.label.slice(it.label.indexOf('.') + 1) : undefined);
+    const allTables = schemas ? [...new Set([...session.objects.map((o) => keyOf(o.name)), ...tableHits(Object.keys(columns), needle, 40)])] : session.objects.map((o) => o.name);
+    const tables = ranked([...allTables.map((k) => table(k, 'Tables')), ...structure], (it) => it.label, 15, schemas ? (it) => it.label.slice(it.label.indexOf('.') + 1) : undefined);
     const cols: Item[] = columnHits(columns, needle).map((h) => ({
       id: `col:${h.table}.${h.column}`,
       label: h.column,

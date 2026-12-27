@@ -1,5 +1,5 @@
 import { enumChoices } from './columns';
-import { ENGINE_TYPES } from './engineTypes';
+import { ENGINES } from './engineConfig';
 import { isSqlExpr, type Cell, type Engine, type SqlKeyword } from './types';
 
 /** One entry of the value menu next to a field in the row panel */
@@ -89,12 +89,12 @@ export function prettyJson(text: string): string | null {
 
 /** Columns whose values reach the app as a hex preview, not their content: never edited as text. */
 export function isBinaryType(type: string, engine: Engine): boolean {
-  return ENGINE_TYPES[engine].binary.test(type);
+  return ENGINES[engine].types.binary.test(type);
 }
 
 /** JSON columns whose database refuses invalid JSON */
 export function needsValidJson(type: string, engine: Engine): boolean {
-  return ENGINE_TYPES[engine].checksJson && ENGINE_TYPES[engine].json.test(type);
+  return ENGINES[engine].types.checksJson && ENGINES[engine].types.json.test(type);
 }
 
 /** Columns the value editor opens: text and JSON. ENUM and SET pick from a menu, and binary values are only a hex preview. */
@@ -120,7 +120,7 @@ export function lineBreaks(text: string): 'lf' | 'crlf' | 'mixed' {
 
 /** How the value editor shows a value: JSON for JSON columns and text holding a JSON object or array. */
 export function editorMode(type: string, text: string, engine: Engine): 'json' | 'text' {
-  return ENGINE_TYPES[engine].json.test(type) || (isJsonContainer(text) && jsonError(text) === null) ? 'json' : 'text';
+  return ENGINES[engine].types.json.test(type) || (isJsonContainer(text) && jsonError(text) === null) ? 'json' : 'text';
 }
 
 /** The JSON.parse error of `text`, or null when it parses (or is empty). */
@@ -140,7 +140,7 @@ export function valueOptions(field: FieldInfo, engine: Engine, isNewRow: boolean
   if (field.nullable && !field.primaryKey) out.push({ kind: 'null' });
   // SQLite can't set DEFAULT in an UPDATE; for a new row it simply leaves the column out (MySQL and Postgres can)
   const hasDefault = field.defaultValue != null || field.autoIncrement || field.nullable;
-  if (hasDefault && (engine !== 'sqlite' || isNewRow)) out.push({ kind: 'default' });
+  if (hasDefault && (ENGINES[engine].sql.defaultInUpdate || isNewRow)) out.push({ kind: 'default' });
   if (isTextLike(field.type)) out.push({ kind: 'empty' });
   const now = nowKeyword(field.type);
   if (now) out.push({ kind: 'now', keyword: now });

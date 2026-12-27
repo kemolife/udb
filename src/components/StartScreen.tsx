@@ -1,7 +1,7 @@
 import { installCli } from '../lib/cliInstall';
 import { ArrowLeft, ChevronRight, Database, FolderInput, FolderPlus, Loader2, MoreHorizontal, Pencil, Plus, Search, ShieldAlert, Trash2, Terminal } from 'lucide-react';
 import { tlsWarning } from '../lib/tls';
-import { defaultPort, engineLabel } from '../lib/engine';
+import { defaultPort, engineLabel, isServer } from '../lib/engine';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import AppearanceSwitches from './Appearance';
@@ -54,14 +54,14 @@ export function EnvTag({ env }: { env: ConnectionConfig['environment'] }) {
 }
 
 export function connectionSubtitle(c: ConnectionConfig): string {
-  if (c.engine === 'sqlite') return c.filePath || 'No file';
+  if (!isServer(c.engine)) return c.filePath || 'No file';
   const host = `${c.host || '127.0.0.1'}:${c.port || defaultPort(c.engine)}`;
   return [c.user ? `${c.user}@${host}` : host, c.database].filter(Boolean).join(' / ');
 }
 
 /** The parts of a connection worth seeing first: where it goes (host or file), then who and which database */
 function connectionParts(c: ConnectionConfig): { main: string; rest: string[] } {
-  if (c.engine === 'sqlite') {
+  if (!isServer(c.engine)) {
     const path = c.filePath || 'No file';
     const file = path.split('/').pop() ?? path;
     return { main: file, rest: [path.slice(0, Math.max(0, path.length - file.length - 1)) || '/'] };
