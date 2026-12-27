@@ -171,7 +171,7 @@ interface Props {
   separator?: string;
   autoFocus?: boolean;
   placeholder?: string;
-  /** a row panel field: no border until hovered, like the text fields next to it */
+  /** a row panel field: the panel draws the box around it */
   compact?: boolean;
   /** NULL / DEFAULT entries, their current one and what picking one does (see EnumList) */
   specials?: readonly SpecialValue[];
@@ -193,7 +193,9 @@ export default function EnumMenu({ options, value, onChange, multiple = false, s
 
   const open = () => {
     const r = button.current?.getBoundingClientRect();
-    if (r) setAnchor({ left: r.left, top: r.top, bottom: r.bottom, width: r.width });
+    // compact: the box around the button has a border of 1px, and the list is as wide as the box
+    const b = compact ? 1 : 0;
+    if (r) setAnchor({ left: r.left - b, top: r.top - b, bottom: r.bottom + b, width: r.width + 2 * b });
   };
   const close = (reason: EnumCloseReason) => {
     setAnchor(null);
@@ -220,7 +222,7 @@ export default function EnumMenu({ options, value, onChange, multiple = false, s
         type="button"
         className={cx(
           compact
-            ? 'mono flex h-7 w-full items-center gap-1.5 rounded-md border border-transparent px-2 text-left text-[12px] text-ink outline-none hover:border-line focus:border-sel-strong focus:bg-surface'
+            ? 'mono flex h-8 w-full items-center gap-1.5 rounded-md pl-2 pr-[9px] text-left text-[12.5px] text-ink outline-none'
             : 'field flex h-8 w-full items-center gap-1.5 px-2 text-left',
           anchor && 'border-sel-strong shadow-[0_0_0_3px_var(--sel)]',
         )}

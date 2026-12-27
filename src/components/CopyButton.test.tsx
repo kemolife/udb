@@ -76,7 +76,8 @@ it('row details: copies one field or the whole row; a NULL field has no button',
     ),
   );
   const fields = [...document.querySelectorAll<HTMLButtonElement>('[data-testid="field-copy"]')];
-  expect(fields.map((b) => b.getAttribute('aria-label'))).toEqual(['Copy id', 'Copy note']);
+  expect(fields.map((b) => b.getAttribute('aria-label'))).toEqual(['Copy id value', 'Copy note value']);
+  expect(fields.map((b) => b.title)).toEqual(['Copy value', 'Copy value']);
   await press(fields[1]);
   expect(writeText).toHaveBeenLastCalledWith('hi');
   await press(q('copy-row')!);

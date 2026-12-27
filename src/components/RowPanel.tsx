@@ -1,4 +1,4 @@
-import { KeyRound, Link2, Maximize2, MoreHorizontal, Search } from 'lucide-react';
+import { ChevronDown, KeyRound, Link2, Maximize2, Search } from 'lucide-react';
 import { ResizeHandle, usePanelWidth } from '../lib/panelWidth';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -146,8 +146,9 @@ function Field({ name, info, foreignKey, edited, engine, isNewRow, value, readOn
   const text = value === null || expr ? '' : String(value);
   const [draft, setDraft] = useState(text);
   useEffect(() => setDraft(text), [text]);
-  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  const [menu, setMenu] = useState<{ left: number; top: number; width: number } | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+  const boxRef = useRef<HTMLDivElement>(null);
   const closeMenu = useCallback(() => setMenu(null), []);
   useDismiss(menuRef, closeMenu, !!menu);
   const multiline = text.length > 60 || text.includes('\n');
@@ -183,24 +184,33 @@ function Field({ name, info, foreignKey, edited, engine, isNewRow, value, readOn
   };
 
   const inputClass =
-    'mono block w-full min-w-0 rounded-md border border-transparent bg-transparent px-2 text-[12px] text-ink outline-none placeholder:text-[var(--null-faint)] hover:border-line focus:border-sel-strong focus:bg-surface read-only:hover:border-transparent';
+    'mono block w-full min-w-0 bg-transparent px-2 text-[12.5px] text-ink outline-none placeholder:text-[var(--null-faint)]';
 
   return (
-    <div className={cx('group grid grid-cols-[minmax(92px,40%)_1fr] items-start gap-2 px-3 py-[3px]', edited ? 'bg-[var(--edited)]' : 'hover:bg-surface-2/60')} data-testid="row-field">
-      <div className="min-w-0 pt-[3px]">
-        <div className="flex items-center gap-1">
+    <div className="group px-3 py-[5px]" data-testid="row-field">
+      <div className="mb-0.5 flex h-5 min-w-0 items-center gap-2 px-0.5">
+        <div className="flex min-w-0 flex-1 items-center gap-1">
           {edited && <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-accent" title="Changed, not saved yet" />}
           {info.primaryKey && <KeyRound size={10} className="shrink-0 text-warning" />}
           {foreignKey && <Link2 size={10} className="shrink-0 text-link" />}
-          <span className="mono truncate text-[12px] font-semibold text-ink" title={name}>
+          <span className="truncate text-[12px] text-ink-2" title={name}>
             {name}
           </span>
         </div>
-        <div className="mono truncate text-[10.5px] text-ink-3" title={info.type}>
+        {/* only while the field is used, so a long name keeps the space */}
+        <div className="hidden shrink-0 items-center group-focus-within:flex group-hover:flex">
+          {value !== null && <CopyButton className="!h-5 !w-5" label={`Copy ${name} value`} title="Copy value" text={() => formatCell(value)} testId="field-copy" />}
+          {canExpand && (
+            <button className="icon-btn !h-5 !w-5 shrink-0" onClick={onOpenEditor} title="Open in editor" aria-label={`Open ${name} in editor`} data-testid="field-expand">
+              <Maximize2 size={12} />
+            </button>
+          )}
+        </div>
+        <div className="max-w-[45%] shrink-0 truncate text-[11.5px] text-ink-3" title={info.type}>
           {info.type}
         </div>
       </div>
-      <div className="flex min-w-0 items-start gap-0.5">
+      <div ref={boxRef} className={cx('flex min-w-0 items-start rounded-md border focus-within:border-sel-strong', edited ? 'border-line-strong bg-[var(--edited)]' : readOnly ? 'border-line' : 'border-line bg-surface-2')}>
         {choices ? (
           <EnumMenu
             options={choices.values}
@@ -217,7 +227,7 @@ function Field({ name, info, foreignKey, edited, engine, isNewRow, value, readOn
           />
         ) : multiline ? (
           <textarea
-            className={cx(inputClass, 'min-h-[52px] resize-y py-1')}
+            className={cx(inputClass, 'min-h-[62px] resize-y py-1 leading-[18px]')}
             value={draft}
             placeholder={placeholder}
             readOnly={typingOff}
@@ -227,7 +237,7 @@ function Field({ name, info, foreignKey, edited, engine, isNewRow, value, readOn
           />
         ) : (
           <input
-            className={cx(inputClass, 'h-7')}
+            className={cx(inputClass, 'h-8')}
             value={draft}
             placeholder={placeholder}
             readOnly={typingOff}
@@ -239,30 +249,18 @@ function Field({ name, info, foreignKey, edited, engine, isNewRow, value, readOn
             }}
           />
         )}
-        {value !== null && <CopyButton className="mt-0.5 opacity-0 group-hover:opacity-100 focus:opacity-100" label={`Copy ${name}`} text={() => formatCell(value)} testId="field-copy" />}
-        {canExpand && (
-          <button
-            className="icon-btn mt-0.5 h-6 w-6 shrink-0 opacity-0 group-hover:opacity-100 focus:opacity-100"
-            onClick={onOpenEditor}
-            title="Open in editor"
-            aria-label={`Open ${name} in editor`}
-            data-testid="field-expand"
-          >
-            <Maximize2 size={12} />
-          </button>
-        )}
         {options.length > 0 && (
           <button
-            className={cx('icon-btn mt-0.5 h-6 w-6 shrink-0 opacity-0 group-hover:opacity-100 focus:opacity-100', menu && 'bg-surface-2 text-ink opacity-100')}
-            onClick={(e) => {
-              const r = e.currentTarget.getBoundingClientRect();
-              setMenu(menu ? null : { x: r.right, y: r.bottom + 4 });
+            className={cx('icon-btn mr-1 mt-1 !h-6 !w-6 shrink-0', menu && 'bg-surface-3 text-ink')}
+            onClick={() => {
+              const r = boxRef.current!.getBoundingClientRect();
+              setMenu(menu ? null : { left: r.left, top: r.bottom + 4, width: r.width });
             }}
             title="Set NULL, DEFAULT, NOW() or load from a file"
             aria-label={`Value options for ${name}`}
             data-testid="field-menu"
           >
-            <MoreHorizontal size={13} />
+            <ChevronDown size={14} />
           </button>
         )}
       </div>
@@ -270,8 +268,8 @@ function Field({ name, info, foreignKey, edited, engine, isNewRow, value, readOn
         createPortal(
           <div
             ref={menuRef}
-            className="fade-in fixed z-50 w-44 -translate-x-full rounded-lg border border-line-strong bg-surface-2 p-1 text-[12.5px] shadow-[var(--shadow)]"
-            style={{ left: menu.x, top: Math.min(menu.y, window.innerHeight - 40 * options.length - 16) }}
+            className="fade-in fixed z-50 rounded-lg border border-line-strong bg-surface-2 p-1 text-[12.5px] shadow-[var(--shadow)]"
+            style={{ left: menu.left, width: menu.width, top: Math.min(menu.top, window.innerHeight - 40 * options.length - 16) }}
           >
             {options.map((o, i) => {
               // a line between the "special values" and the "change the text" groups
