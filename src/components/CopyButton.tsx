@@ -28,11 +28,12 @@ export function useCopy(): { copied: boolean; copy: (text: string) => Promise<vo
   return { copied, copy };
 }
 
-/** Copy icon that turns into a check mark. `text` runs on the click, so a big text is only built when needed. */
-export default function CopyButton({ text, label, className, testId, disabled }: { text: () => string; label: string; className?: string; testId?: string; disabled?: boolean }) {
+/** Copy icon that turns into a check mark. `text` runs on the click, so a big text is only built when needed.
+ *  `title` is a shorter tooltip; screen readers still get `label`. */
+export default function CopyButton({ text, label, title = label, className, testId, disabled }: { text: () => string; label: string; title?: string; className?: string; testId?: string; disabled?: boolean }) {
   const { copied, copy } = useCopy();
   return (
-    <button type="button" className={cx('icon-btn h-6 w-6 shrink-0', className, copied && '!opacity-100')} onClick={() => copy(text())} disabled={disabled} title={copied ? 'Copied' : label} aria-label={label} data-testid={testId}>
+    <button type="button" className={cx('icon-btn h-6 w-6 shrink-0', className, copied && '!opacity-100')} onClick={() => copy(text())} disabled={disabled} title={copied ? 'Copied' : title} aria-label={label} data-testid={testId}>
       {copied ? <Check size={12} className="text-success" /> : <Copy size={12} />}
     </button>
   );

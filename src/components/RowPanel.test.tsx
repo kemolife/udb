@@ -46,3 +46,38 @@ it('text and JSON fields have a button for the value editor; ENUM, SET and binar
   act(() => root.unmount());
   host.remove();
 });
+
+it('a field shows its name and type above the input; copy and the editor are there, not next to the text', () => {
+  const columns = [col('notes', 'longtext')];
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  act(() =>
+    root.render(
+      <RowPanel
+        columns={[{ name: 'notes', typeName: 'longtext' }]}
+        structure={{ name: 't', kind: 'table', columns, indexes: [], foreignKeys: [], ddl: null }}
+        row={0}
+        selectedCount={1}
+        getValue={() => 'hello'}
+        rowState={null}
+        editable
+        engine="mysql"
+        onChange={() => {}}
+        onOpenEditor={() => {}}
+        isEdited={() => false}
+        rowLabel="id 1"
+        pending={0}
+        onSave={() => {}}
+        onDiscard={() => {}}
+      />,
+    ),
+  );
+  const [header, box] = host.querySelector('[data-testid="row-field"]')!.children;
+  expect(header.textContent).toBe('noteslongtext');
+  expect([...header.querySelectorAll('button')].map((b) => b.dataset.testid)).toEqual(['field-copy', 'field-expand']);
+  expect(box.querySelector('input')!.value).toBe('hello');
+  expect([...box.querySelectorAll('button')].map((b) => b.dataset.testid)).toEqual(['field-menu']);
+  act(() => root.unmount());
+  host.remove();
+});
