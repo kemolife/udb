@@ -1,4 +1,4 @@
-<!-- Compiled by `fel feature build` from ai_access.feature.fel. Edit that file, not this page. -->
+<!-- Compiled by `fel feature build` from ai_access.feature.md. Edit that file, not this page. -->
 
 # Ai access
 

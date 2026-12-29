@@ -8,7 +8,7 @@ use crate::sqlgen::{self, Dialect};
 use serde_json::Value;
 use std::time::Duration;
 
-/// What `check` said about a statement, for the rules in features/ai_access.feature.fel
+/// What `check` said about a statement, for the rules in features/ai_access.feature.md
 pub fn statement<T>(check: &AppResult<T>) -> Statement {
     if check.is_ok() { Statement::OneRead } else { Statement::Other }
 }

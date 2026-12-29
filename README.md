@@ -306,7 +306,7 @@ dev bridge.
 
 To read the rules, open [docs/features](docs/features). These pages, like the code, are compiled from `features/`.
 
-`features/ai_access.feature.fel` decides what Claude and `udb` may do with a connection,
+`features/ai_access.feature.md` decides what Claude and `udb` may do with a connection,
 `features/production_writes.feature.fel` when a tab may change data.
 `features/cell_edit.feature.fel` decides what may go into a table cell. `features/table_editing.feature.fel`
 decides when the rows of a table can be edited, `features/filter_value.feature.fel` how a filter compares a column with

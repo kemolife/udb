@@ -1,3 +1,14 @@
+# Claude and `udb` on a connection
+
+Two kinds of callers read databases through uDB. The Claude panel works next to a person who can answer a question.
+The `udb` command is for agents in a terminal, where nobody can. Both see only what the user opened in the connection
+settings, and these rules say what that means for each query.
+
+## What the decision depends on
+
+`environment` is a shared list, so a new kind of environment needs an answer here before the rules pass the check.
+
+```fel
 feature ai_access
   "What Claude and the `udb` command may do with a connection."
 
@@ -10,7 +21,13 @@ given setting: not_set | data | schema | off
   "Claude access in the connection settings."
 given statement: one_read | other
   "`one_read` is a single statement that only reads."
+```
 
+## How much is open
+
+`not_set` is a connection whose user never chose anything, so the last two rules are the defaults.
+
+```fel
 decide access: data | schema | off
   "How much of a connection Claude and `udb` may see."
 
@@ -39,7 +56,13 @@ rule other_default
   when setting is not_set and environment is local or dev or staging
   then data
   because "Outside production Claude can read rows without any setup."
+```
 
+## Whether the connection is visible
+
+A closed connection is missing from the list that Claude gets. An error message would tell Claude that it exists.
+
+```fel
 decide connection: visible | hidden
   "Whether Claude and `udb` know that the connection exists."
 
@@ -52,7 +75,14 @@ rule open
   when access is not off
   then visible
   because "Tables and columns can be read with schema only as well."
+```
 
+## What happens with a query
+
+The two callers differ only on production. We talked about asking for `udb` too and decided against it: the agent
+checks data on its own, and the user has already opened the rows of that connection.
+
+```fel
 decide rows: run | ask_first | refuse_access | refuse_statement
   "What happens with a query of Claude or `udb`."
 
@@ -80,7 +110,11 @@ rule outside_production
   when access is data and statement is one_read and environment is local or dev or staging
   then run
   because "One read outside production needs no approval."
+```
 
+## Examples
+
+```fel
 case "a new production connection shows no rows"
   when environment is prod, setting is not_set
   then refuse_access
@@ -96,7 +130,11 @@ case "Claude asks before it reads production"
 case "an agent in a terminal reads production without a question"
   when caller is udb, environment is prod, setting is data, statement is one_read
   then run
+```
 
+## What must never happen
+
+```fel
 never "rows leave a connection that is not open for data"
   when access is not data and rows is run or ask_first
 
@@ -120,3 +158,4 @@ never "a connection that Claude cannot see answers a query"
 
 never "`udb` waits for an approval, because a terminal has no place to ask"
   when caller is udb and rows is ask_first
+```
