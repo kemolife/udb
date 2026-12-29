@@ -103,7 +103,7 @@ pub struct ConnectionConfig {
 }
 
 impl ConnectionConfig {
-    /// The setting, or the default for the environment. Rules: features/ai_access.feature.fel
+    /// The setting, or the default for the environment. Rules: features/ai_access.feature.md
     pub fn claude_access(&self) -> ClaudeAccess {
         let (environment, setting) = self.ai_facts();
         match (ai_access::AccessInput { environment, setting }).access() {
@@ -113,14 +113,14 @@ impl ConnectionConfig {
         }
     }
 
-    /// Whether Claude and `udb` may know about this connection. Rules: features/ai_access.feature.fel
+    /// Whether Claude and `udb` may know about this connection. Rules: features/ai_access.feature.md
     pub fn visible_to_ai(&self) -> bool {
         let (environment, setting) = self.ai_facts();
         ai_access::ConnectionInput { environment, setting }.connection() == ai_access::Connection::Visible
     }
 
     /// What happens with a query of Claude or `udb`.
-    /// Rules: features/ai_access.feature.fel
+    /// Rules: features/ai_access.feature.md
     pub fn ai_rows(&self, caller: ai_access::Caller, statement: ai_access::Statement) -> ai_access::Rows {
         let (environment, setting) = self.ai_facts();
         ai_access::RowsInput { caller, environment, setting, statement }.rows()

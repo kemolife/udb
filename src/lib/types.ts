@@ -170,7 +170,7 @@ export interface HistoryEntry {
   rows?: number;
 }
 
-/** The setting, or the default for the environment. Rules: features/ai_access.feature.fel */
+/** The setting, or the default for the environment. Rules: features/ai_access.feature.md */
 export function effectiveClaudeAccess(c: Pick<ConnectionConfig, 'claudeAccess' | 'environment'>): ClaudeAccess {
   return access({ environment: c.environment, setting: c.claudeAccess ?? 'not_set' });
 }

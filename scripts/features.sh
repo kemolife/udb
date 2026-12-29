@@ -1,5 +1,5 @@
 #!/bin/sh
-# Compiles features/*.fel to Rust, TypeScript and pages in docs/features.
+# Compiles the features (.fel, and .feature.md with `fel` blocks) to Rust, TypeScript and pages in docs/features.
 #   --check       writes nothing and fails if a file is out of date
 #   --diff [REF]  shows what the rules decide differently since REF (default: origin/main)
 # Needs `fel` in PATH, or its path in FEL. features/fel.version says which version, and how to get it is in the README.
@@ -28,9 +28,10 @@ if [ "${1:-}" = --diff ]; then
   exit
 fi
 
-for file in features/*.fel; do
+for file in features/*.fel features/*.feature.md; do
   name=$(basename "$file")
   name=${name%.feature.fel}
+  name=${name%.feature.md}
   name=${name%.words.fel}
   # the side of the app that asks these rules
   case $name in

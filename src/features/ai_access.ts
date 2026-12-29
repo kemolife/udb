@@ -1,4 +1,4 @@
-// Compiled by `fel feature build` from ai_access.feature.fel. Edit the feature, not this file.
+// Compiled by `fel feature build` from ai_access.feature.md. Edit the feature, not this file.
 // What Claude and the `udb` command may do with a connection.
 
 import type { Environment } from './app';
